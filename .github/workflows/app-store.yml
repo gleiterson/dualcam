@@ -84,6 +84,24 @@ jobs:
               print("A Apple recusou a chave:", e.code, e.read().decode()[:400]); sys.exit(1)
           PY
 
+      - name: Criar certificado e perfil temporários
+        run: python3 ci/asc_signing.py criar
+
+      - name: Preparar keychain temporário
+        run: |
+          KC="$RUNNER_TEMP/flowtake.keychain-db"
+          KCPASS=$(openssl rand -hex 24)
+          echo "::add-mask::$KCPASS"
+          security create-keychain -p "$KCPASS" "$KC"
+          security set-keychain-settings -lut 3600 "$KC"
+          security unlock-keychain -p "$KCPASS" "$KC"
+          security import "$P12_PATH" -k "$KC" -P "$P12_PASS" -A -t cert -f pkcs12
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KCPASS" "$KC" >/dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          rm -f "$P12_PATH"
+          security find-identity -v -p codesigning "$KC"
+          echo "KEYCHAIN=$KC" >> "$GITHUB_ENV"
+
       - name: Compilar versão da loja (archive)
         run: |
           set -o pipefail
@@ -93,16 +111,15 @@ jobs:
             -configuration Release \
             -destination 'generic/platform=iOS' \
             -archivePath "$RUNNER_TEMP/FlowTake.xcarchive" \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$ASC_KEY_PATH" \
-            -authenticationKeyID "$KEY_ID" \
-            -authenticationKeyIssuerID "$ISSUER" \
             DEVELOPMENT_TEAM="$TEAM" \
-            CODE_SIGN_STYLE=Automatic \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="Apple Distribution" \
+            PROVISIONING_PROFILE_SPECIFIER="$PROFILE_UUID" \
+            OTHER_CODE_SIGN_FLAGS="--keychain $KEYCHAIN" \
             CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
             archive 2>&1 | tee xcodebuild.log
 
-      - name: Enviar para App Store Connect
+      - name: Gerar o arquivo .ipa
         run: |
           set -o pipefail
           cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
@@ -111,9 +128,12 @@ jobs:
           <plist version="1.0">
           <dict>
             <key>method</key><string>app-store-connect</string>
-            <key>destination</key><string>upload</string>
+            <key>destination</key><string>export</string>
             <key>teamID</key><string>$TEAM</string>
-            <key>signingStyle</key><string>automatic</string>
+            <key>signingStyle</key><string>manual</string>
+            <key>signingCertificate</key><string>Apple Distribution</string>
+            <key>provisioningProfiles</key>
+            <dict><key>com.gleiterson.flowtake</key><string>$PROFILE_UUID</string></dict>
             <key>uploadSymbols</key><true/>
             <key>manageAppVersionAndBuildNumber</key><false/>
           </dict>
@@ -122,12 +142,24 @@ jobs:
           xcodebuild -exportArchive \
             -archivePath "$RUNNER_TEMP/FlowTake.xcarchive" \
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
-            -exportPath "$RUNNER_TEMP/export" \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$ASC_KEY_PATH" \
-            -authenticationKeyID "$KEY_ID" \
-            -authenticationKeyIssuerID "$ISSUER" 2>&1 | tee -a xcodebuild.log
-          echo "Enviado: build $BUILD_NUMBER. Aparece no TestFlight em alguns minutos."
+            -exportPath "$RUNNER_TEMP/export" 2>&1 | tee -a xcodebuild.log
+          ls -la "$RUNNER_TEMP/export"
+
+      - name: Enviar para App Store Connect
+        run: |
+          set -o pipefail
+          mkdir -p ~/.appstoreconnect/private_keys
+          cp "$ASC_KEY_PATH" ~/.appstoreconnect/private_keys/AuthKey_$KEY_ID.p8
+          xcrun altool --upload-app -t ios -f "$RUNNER_TEMP"/export/*.ipa \
+            --apiKey "$KEY_ID" --apiIssuer "$ISSUER" 2>&1 | tee -a xcodebuild.log
+          echo "Enviado: build $BUILD_NUMBER. Aparece no TestFlight depois que a Apple processar (5 a 30 min)."
+
+      - name: Apagar certificado, perfil e chaves temporários
+        if: always()
+        run: |
+          python3 ci/asc_signing.py limpar || true
+          [ -n "$KEYCHAIN" ] && security delete-keychain "$KEYCHAIN" || true
+          rm -rf ~/.appstoreconnect "$RUNNER_TEMP"/AuthKey_*.p8 "$RUNNER_TEMP/dist.p12" ~/Library/MobileDevice/Provisioning\ Profiles/*.mobileprovision
 
       - name: Publicar log
         if: always()
