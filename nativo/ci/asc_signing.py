@@ -70,6 +70,9 @@ def criar():
     cert_id = cert["id"]
     der = base64.b64decode(cert["attributes"]["certificateContent"])
     certificado = x509.load_der_x509_certificate(der)
+    team = certificado.subject.get_attributes_for_oid(NameOID.ORGANIZATIONAL_UNIT_NAME)[0].value
+    if team != os.environ.get("TEAM"):
+        print(f"Aviso: o segredo APPLE_TEAM_ID não é o Team ID da conta; usando o do certificado ({team}).")
     state = {"cert_id": cert_id}
     json.dump(state, open(STATE, "w"))
     print("Certificado temporário criado:", cert["attributes"].get("name"), cert_id)
@@ -100,7 +103,7 @@ def criar():
     print("Perfil App Store temporário criado:", nome, uuid)
 
     print(f"::add-mask::{senha}")
-    env_out(P12_PATH=p12_path, P12_PASS=senha, PROFILE_UUID=uuid, PROFILE_NAME=nome)
+    env_out(TEAM=team, P12_PATH=p12_path, P12_PASS=senha, PROFILE_UUID=uuid, PROFILE_NAME=nome)
 
 
 def limpar():
