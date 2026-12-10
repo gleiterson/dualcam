@@ -8,6 +8,7 @@ import UIKit
 struct ZoomStop: Identifiable, Equatable {
     let label: String      // ".5", "1", "2"
     let factor: CGFloat    // videoZoomFactor do aparelho
+    let multiplier: CGFloat // como o app Câmera mostra (0.5, 1, 2)
     var id: String { label }
 }
 
@@ -98,6 +99,12 @@ final class CameraEngine: NSObject, ObservableObject {
     @Published var droppedFrames = 0
     @Published var configVersion = 0
     @Published var recordingOrientation: HoldOrientation = .portrait
+    /// Troca de câmera/lente em andamento (o visor mostra o último quadro desfocado).
+    @Published var isSwitching = false
+    /// Zoom atual em "x" do app Câmera (0.5 = ultra-angular, 1 = principal).
+    @Published var zoomMultiplier: CGFloat = 1
+    @Published var switchSnapshot: CGImage?
+    @Published var switchSnapshotMirrored = false
     @Published var pan: CGFloat = 0.5 {
         didSet {
             lock.lock(); panValue = pan; lock.unlock()
@@ -132,6 +139,8 @@ final class CameraEngine: NSObject, ObservableObject {
     private var wantZebra = false
     private var wantHistogram = false
     private var photoRequest: (mode: CaptureMode, orientation: HoldOrientation)?
+    private var switchWork: (() -> Void)?          // roda no sessionQueue depois de congelar o quadro
+    private var switchToken = 0
 
     // Gravação (somente no dataQueue)
     private var writerFrame: TrackWriter?
@@ -144,6 +153,8 @@ final class CameraEngine: NSObject, ObservableObject {
     private var frameCounter = 0
     private var lastBufferSize = CGSize.zero
     private var lastAudioPublish = Date.distantPast
+    private var awaitingFreshFrame = false
+    private var framesAfterSwitch = 0
 
     private var uiTimer: Timer?
     private var recordStartDate: Date?
@@ -186,13 +197,22 @@ final class CameraEngine: NSObject, ObservableObject {
         uiSettings = new
         setAnalysis(zebra: new.zebra, histogram: new.histogram)
         guard isStarted else { return }
+        if old.manualLens != new.manualLens {
+            // Básico ↔ Pro troca a câmera usada: transição com o quadro congelado.
+            zoomLabel = "1"
+            zoomMultiplier = 1
+            beginSwitch {
+                self.config = new
+                self.currentStopLabel = "1"
+                self.device = nil
+                self.reconfigure()
+            }
+            return
+        }
         let needsReconfig = old.sensor != new.sensor || old.fps != new.fps
             || old.stabilization != new.stabilization || old.microphone != new.microphone
-            || old.manualLens != new.manualLens
-        if old.manualLens != new.manualLens { zoomLabel = "1" }
         sessionQueue.async {
             self.config = new
-            if old.manualLens != new.manualLens { self.currentStopLabel = "1"; self.device = nil }
             if needsReconfig { self.reconfigure() }
         }
     }
@@ -286,6 +306,10 @@ final class CameraEngine: NSObject, ObservableObject {
         }
         session.commitConfiguration()
         if let problem = ObjCCatch.run(self.refreshCaps) { log("Aviso (controles): \(problem)") }
+        dataQueue.async {
+            self.awaitingFreshFrame = true
+            self.framesAfterSwitch = 0
+        }
         DispatchQueue.main.async { self.configVersion += 1 }
     }
 
@@ -428,19 +452,19 @@ final class CameraEngine: NSObject, ObservableObject {
         if camera.position == .back {
             if config.manualLens {
                 if AVCaptureDevice.default(.builtInUltraWideCamera, for: .video, position: .back) != nil {
-                    stops.append(ZoomStop(label: ".5", factor: 1))
+                    stops.append(ZoomStop(label: ".5", factor: 1, multiplier: 0.5))
                 }
-                stops.append(ZoomStop(label: "1", factor: 1))
-                stops.append(ZoomStop(label: "2", factor: 2))
+                stops.append(ZoomStop(label: "1", factor: 1, multiplier: 1))
+                stops.append(ZoomStop(label: "2", factor: 2, multiplier: 2))
             } else {
                 let base = zoomBase
                 let maxZ = camera.maxAvailableVideoZoomFactor
                 let minZ = camera.minAvailableVideoZoomFactor
-                let wanted: [(String, CGFloat)] = [(".5", 0.5), ("1", 1), ("2", 2), ("4", 4)]
+                let wanted: [(String, CGFloat)] = [(".5", 0.5), ("1", 1), ("2", 2)]
                 for (label, mult) in wanted {
                     let factor = base * mult
                     if factor >= minZ - 0.01 && factor <= maxZ + 0.01 {
-                        stops.append(ZoomStop(label: label, factor: factor))
+                        stops.append(ZoomStop(label: label, factor: factor, multiplier: mult))
                     }
                 }
             }
@@ -466,37 +490,98 @@ final class CameraEngine: NSObject, ObservableObject {
     // MARK: Ações da câmera
 
     func toggleCamera() {
-        guard !isRecording else { return }
+        guard !isRecording, !isSwitching else { return }
         let next: AVCaptureDevice.Position = position == .back ? .front : .back
-        position = next
-        torchOn = false
-        zoomLabel = "1"
-        lock.lock(); positionShared = next; lock.unlock()
-        sessionQueue.async {
+        beginSwitch {
             self.currentStopLabel = "1"
             self.positionStorage = next
             self.reconfigure()
         }
+        position = next
+        torchOn = false
+        zoomLabel = "1"
+        zoomMultiplier = 1
+        lock.lock(); positionShared = next; lock.unlock()
     }
 
     func setZoom(_ stop: ZoomStop) {
         let previous = zoomLabel
+        zoomMultiplier = stop.multiplier
+        // Modo Pro: .5 é outra lente física — troca com transição.
+        if uiSettings.manualLens && (stop.label == ".5") != (previous == ".5") {
+            guard !isSwitching, !isRecording else { return }
+            zoomLabel = stop.label
+            beginSwitch {
+                self.currentStopLabel = stop.label
+                self.device = nil
+                self.reconfigure()
+            }
+            return
+        }
         zoomLabel = stop.label
         sessionQueue.async {
-            if self.config.manualLens {
-                // Lentes físicas: .5 troca de câmera; 1 e 2 usam a principal.
-                let needsSwap = (stop.label == ".5") != (previous == ".5")
-                self.currentStopLabel = stop.label
-                if needsSwap {
-                    self.device = nil
-                    self.reconfigure()
-                    return
-                }
-            }
+            if self.config.manualLens { self.currentStopLabel = stop.label }
             self.withDevice { camera in
                 let z = min(max(stop.factor, camera.minAvailableVideoZoomFactor), camera.maxAvailableVideoZoomFactor)
                 camera.ramp(toVideoZoomFactor: z, withRate: 8)
             }
+        }
+    }
+
+    // MARK: Zoom com pinça
+
+    /// Até 10× como no app Câmera (digital acima de 2×). No modo Pro a pinça fica na lente atual:
+    /// para trocar entre .5 e 1 use os botões.
+    static let maxMultiplier: CGFloat = 10
+
+    func pinchZoom(to wanted: CGFloat) {
+        guard !isSwitching, position == .back, !caps.zoomStops.isEmpty else { return }
+        let pro = uiSettings.manualLens
+        let onUltra = pro && zoomLabel == ".5"
+        let minM: CGFloat = pro ? (onUltra ? 0.5 : 1) : (caps.zoomStops.first?.multiplier ?? 1)
+        let maxM: CGFloat = onUltra ? 0.99 : Self.maxMultiplier
+        let m = min(max(wanted, minM), maxM)
+        zoomMultiplier = m
+        if let stop = caps.zoomStops.last(where: { $0.multiplier <= m + 0.01 }) { zoomLabel = stop.label }
+        sessionQueue.async {
+            self.withDevice { camera in
+                // Câmera virtual: fator = base × m. Lente física: principal = m; ultra-angular = m × 2.
+                let factor: CGFloat = !pro ? self.zoomBase * m : (onUltra ? m * 2 : m)
+                camera.videoZoomFactor = min(max(factor, camera.minAvailableVideoZoomFactor),
+                                             camera.maxAvailableVideoZoomFactor)
+            }
+        }
+    }
+
+    // MARK: Transição de troca
+
+    /// Congela o quadro atual (o visor mostra desfocado), depois roda `work` no sessionQueue.
+    /// Quando a câmera nova manda imagem, o quadro congelado some num fade.
+    func beginSwitch(_ work: @escaping () -> Void) {
+        switchToken += 1
+        let token = switchToken
+        isSwitching = true
+        switchSnapshotMirrored = position == .front
+        lock.lock(); switchWork = work; lock.unlock()
+        // Sem quadros chegando (ex.: sessão parada): segue mesmo assim.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { self.runPendingSwitchWork() }
+        // Segurança: nunca fica preso no desfoque.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+            if self.switchToken == token { self.endSwitch() }
+        }
+    }
+
+    private func runPendingSwitchWork() {
+        lock.lock(); let work = switchWork; switchWork = nil; lock.unlock()
+        if let work { sessionQueue.async(execute: work) }
+    }
+
+    private func endSwitch() {
+        guard isSwitching else { return }
+        isSwitching = false
+        let token = switchToken
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+            if self.switchToken == token && !self.isSwitching { self.switchSnapshot = nil }
         }
     }
 
@@ -1025,6 +1110,25 @@ final class CameraEngine: NSObject, ObservableObject {
         lock.unlock()
 
         let image = CIImage(cvPixelBuffer: pixelBuffer)
+
+        // Troca de câmera pedida: congela este quadro e libera a troca.
+        lock.lock(); let pendingSwitch = switchWork != nil; lock.unlock()
+        if pendingSwitch {
+            let scale = 360.0 / max(image.extent.width, 1)
+            let small = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+            let cg = ciContext.createCGImage(small, from: small.extent)
+            DispatchQueue.main.async {
+                self.switchSnapshot = cg
+                self.runPendingSwitchWork()
+            }
+        }
+        if awaitingFreshFrame {
+            framesAfterSwitch += 1
+            if framesAfterSwitch >= 4 {
+                awaitingFreshFrame = false
+                DispatchQueue.main.async { self.endSwitch() }
+            }
+        }
 
         if let photo { capturePhoto(image, layout: layout, pan: currentPan, request: photo) }
         if (zebra || histo) && frameCounter % 6 == 0 {

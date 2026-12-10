@@ -44,7 +44,7 @@ struct ProPanel: View {
 
             valueRow
             ruler
-            lensHint
+            levelSwitch
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 14)
@@ -56,7 +56,7 @@ struct ProPanel: View {
             if !tabs.contains(tab) { tab = .ev }
         }
         .onChange(of: engine.caps) { _, _ in
-            if !tabs.contains(tab) { tab = .ev }
+            if !tabs.contains(tab) { withAnimation(.spring(duration: 0.3)) { tab = .ev } }
         }
     }
 
@@ -82,7 +82,10 @@ struct ProPanel: View {
             }
         }
         .padding(3)
+        .frame(height: 38)
         .background(RoundedRectangle(cornerRadius: 11).fill(Color.white.opacity(0.08)))
+        .animation(.spring(duration: 0.3), value: tabs)
+        .animation(.spring(duration: 0.25), value: tab)
     }
 
     // MARK: Valor atual
@@ -212,39 +215,52 @@ struct ProPanel: View {
         }
     }
 
-    // MARK: Lente fixa
+    // MARK: Básico | Pro
 
-    /// A câmera traseira "combinada" (troca de lente sozinha) não aceita ISO/obturador/foco manual.
-    /// Com a lente fixa, esses controles aparecem.
-    @ViewBuilder
-    private var lensHint: some View {
-        if engine.position == .back {
-            if store.value.manualLens {
-                Button {
-                    store.value.manualLens = false
-                } label: {
-                    Label("Lente fixa ligada (controles completos) · voltar ao automático",
-                          systemImage: "camera.aperture")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Color.dcAmber)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                }
-                .buttonStyle(.plain)
-            } else if engine.caps.isoRange == nil {
-                Button {
-                    store.value.manualLens = true
-                } label: {
-                    Label("Liberar ISO, obturador e foco (usa uma lente por vez)", systemImage: "slider.horizontal.3")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 12)
-                        .frame(maxWidth: .infinity, minHeight: 36)
-                        .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.1)))
-                }
-                .buttonStyle(.plain)
-            }
+    /// Básico: a câmera troca de lente sozinha (EV e WB).
+    /// Pro: uma lente por vez, com ISO, obturador e foco manuais.
+    /// Sempre no mesmo lugar e com a mesma altura: só a cor da opção ativa desliza.
+    private var levelSwitch: some View {
+        let pro = store.value.manualLens
+        let enabled = engine.position == .back && !engine.isSwitching && !engine.isRecording
+        return HStack(spacing: 0) {
+            levelOption("Básico", selected: !pro) { setPro(false) }
+            levelOption("Pro", selected: pro) { setPro(true) }
         }
+        .padding(3)
+        .frame(height: 40)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.08)))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.12), lineWidth: 1))
+        .opacity(enabled ? 1 : 0.45)
+        .allowsHitTesting(enabled)
+        .animation(.spring(duration: 0.3), value: pro)
+        .animation(.easeInOut(duration: 0.2), value: enabled)
+    }
+
+    @Namespace private var levelNamespace
+
+    private func levelOption(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(selected ? Color.black : Color.white.opacity(0.85))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background {
+                    if selected {
+                        RoundedRectangle(cornerRadius: 9)
+                            .fill(Color.dcAmber)
+                            .matchedGeometryEffect(id: "level", in: levelNamespace)
+                    }
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func setPro(_ on: Bool) {
+        guard store.value.manualLens != on else { return }
+        store.value.manualLens = on
+        engine.flash(on ? "Pro: ISO, obturador e foco liberados" : "Básico: lentes automáticas")
     }
 
     // MARK: Contas

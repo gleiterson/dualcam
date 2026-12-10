@@ -8,6 +8,7 @@ struct ContentView: View {
 
     @State private var showSettings = false
     @State private var showGallery = false
+    @State private var pinchStart: CGFloat?
     @State private var showPro = false
     @State private var proTab: ProTab = .ev
     @State private var bandLocked = false
@@ -22,12 +23,14 @@ struct ContentView: View {
 
     var body: some View {
         GeometryReader { geo in
-            let width = geo.size.width
+            // Visor com margem nas laterais: as bordas do que é gravado ficam todas visíveis.
+            let width = geo.size.width - 2 * Self.sideMargin
             let vfHeight = min(width * 16.0 / 9.0, geo.size.height)
             ZStack(alignment: .top) {
                 Color.black.ignoresSafeArea()
 
                 viewfinder(width: width, height: vfHeight)
+                    .padding(.top, 2)
 
                 VStack(spacing: 0) {
                     Spacer(minLength: 0)
@@ -116,6 +119,9 @@ struct ContentView: View {
 
             CameraPreview(engine: engine, configVersion: engine.configVersion, onHardwareButton: mainAction)
                 .overlay {
+                    switchCover
+                }
+                .overlay {
                     ViewfinderOverlay(
                         layout: layout,
                         pan: $engine.pan,
@@ -130,6 +136,11 @@ struct ContentView: View {
                         levelAngle: motion.angle,
                         mirrored: engine.position == .front,
                         onFocus: { point in engine.focus(atDisplayPoint: point) },
+                        onPinch: { scale, ended in
+                            if pinchStart == nil { pinchStart = engine.zoomMultiplier }
+                            engine.pinchZoom(to: (pinchStart ?? 1) * scale)
+                            if ended { pinchStart = nil }
+                        },
                         onPanEnded: { store.value.lastPan = Double(engine.pan) }
                     )
                 }
@@ -171,7 +182,26 @@ struct ContentView: View {
             }
         }
         .frame(width: width, height: height)
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: ViewfinderOverlay.cornerRadius, style: .continuous))
+    }
+
+    static let sideMargin: CGFloat = 8
+
+    /// Na troca de câmera/lente: o último quadro, desfocado, cobre a imagem e some num fade.
+    @ViewBuilder
+    private var switchCover: some View {
+        if let snapshot = engine.switchSnapshot {
+            Image(decorative: snapshot, scale: 1)
+                .resizable()
+                .scaledToFill()
+                .scaleEffect(x: engine.switchSnapshotMirrored ? -1 : 1, y: 1)
+                .blur(radius: 18, opaque: true)
+                .overlay(Color.black.opacity(0.15))
+                .clipped()
+                .opacity(engine.isSwitching ? 1 : 0)
+                .animation(.easeOut(duration: 0.35), value: engine.isSwitching)
+                .allowsHitTesting(false)
+        }
     }
 
     private var topBar: some View {
@@ -282,7 +312,7 @@ struct ContentView: View {
                     engine.toggleAEAFLock()
                 }
             }
-            ShortcutTile(title: "PRO", value: "manual", active: settings.manualLens) {
+            ShortcutTile(title: "PRO", value: settings.manualLens ? "Pro" : "Básico", active: settings.manualLens) {
                 openPro(nil)
             }
         }
@@ -305,7 +335,7 @@ struct ContentView: View {
         VStack(spacing: 14) {
             if !showPro {
                 if engine.caps.zoomStops.count > 1 {
-                    ZoomPills(stops: engine.caps.zoomStops, current: engine.zoomLabel) { engine.setZoom($0) }
+                    ZoomPills(stops: engine.caps.zoomStops, multiplier: engine.zoomMultiplier) { engine.setZoom($0) }
                         .followsDevice(iconOrientation)
                 }
                 if !engine.isRecording {
@@ -319,6 +349,9 @@ struct ContentView: View {
         .padding(.bottom, 8)
         .padding(.top, showPro ? 4 : 30)
         .frame(maxWidth: .infinity)
+        // Toques na faixa do menu (entre botões) não chegam ao visor: nada de foco sem querer.
+        .contentShape(Rectangle())
+        .onTapGesture { }
         .background(
             LinearGradient(colors: [.clear, .black.opacity(0.55), .black.opacity(0.85)],
                            startPoint: .top, endPoint: .bottom)

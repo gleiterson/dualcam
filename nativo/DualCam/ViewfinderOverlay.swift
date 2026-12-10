@@ -19,10 +19,13 @@ struct ViewfinderOverlay: View {
     let levelAngle: Double
     let mirrored: Bool
     let onFocus: (CGPoint) -> Void
+    /// Pinça: escala desde o início do gesto; `true` quando termina.
+    var onPinch: ((CGFloat, Bool) -> Void)? = nil
     var onPanEnded: (() -> Void)?
 
     @State private var focusPoint: CGPoint?
     @State private var focusToken = 0
+    @State private var pinching = false
 
     private var landscape: Bool { orientation.isLandscape }
     /// O quadro inteiro entra na gravação?
@@ -51,13 +54,13 @@ struct ViewfinderOverlay: View {
                 if showGrid { grid(size: size) }
 
                 if showFrame {
-                    frameBox(fRect, color: isRecording ? .dcRec : .dcAmber, lineWidth: 2.5)
+                    frameBox(fRect, in: size, color: isRecording ? .dcRec : .dcAmber, lineWidth: 3)
                     chip(frameLabel, color: .dcAmber)
                         .followsDevice(orientation)
                         .position(frameChipPosition(fRect))
                 }
                 if showBand {
-                    frameBox(bRect, color: .dcCyan, lineWidth: 2)
+                    frameBox(bRect, in: size, color: .dcCyan, lineWidth: 2.5)
                     chip(bandLabel, color: .dcCyan)
                         .followsDevice(orientation)
                         .position(bandChipPosition(bRect))
@@ -91,10 +94,15 @@ struct ViewfinderOverlay: View {
             .gesture(
                 DragGesture(minimumDistance: 8)
                     .onChanged { value in
-                        guard canPan, size.height > 0 else { return }
+                        guard canPan, !pinching, size.height > 0 else { return }
                         pan = layout.pan(forDisplayCenterY: value.location.y / size.height)
                     }
                     .onEnded { _ in onPanEnded?() }
+            )
+            .simultaneousGesture(
+                MagnifyGesture()
+                    .onChanged { value in pinching = true; onPinch?(value.magnification, false) }
+                    .onEnded { value in onPinch?(value.magnification, true); pinching = false }
             )
             .simultaneousGesture(
                 SpatialTapGesture()
@@ -181,13 +189,27 @@ struct ViewfinderOverlay: View {
         .allowsHitTesting(false)
     }
 
-    private func frameBox(_ r: CGRect, color: Color, lineWidth: CGFloat) -> some View {
-        Rectangle()
-            .stroke(color, lineWidth: lineWidth)
+    /// Moldura desenhada PARA DENTRO do recorte (nada fica fora da tela).
+    /// Onde o recorte encosta na borda do visor, o canto acompanha o arredondado do visor.
+    private func frameBox(_ r: CGRect, in size: CGSize, color: Color, lineWidth: CGFloat) -> some View {
+        let edge: CGFloat = 1.5
+        let touchesTop = r.minY <= edge, touchesBottom = r.maxY >= size.height - edge
+        let touchesLeft = r.minX <= edge, touchesRight = r.maxX >= size.width - edge
+        let big = Self.cornerRadius, small: CGFloat = 3
+        let radii = RectangleCornerRadii(
+            topLeading: touchesTop && touchesLeft ? big : small,
+            bottomLeading: touchesBottom && touchesLeft ? big : small,
+            bottomTrailing: touchesBottom && touchesRight ? big : small,
+            topTrailing: touchesTop && touchesRight ? big : small)
+        return UnevenRoundedRectangle(cornerRadii: radii, style: .continuous)
+            .strokeBorder(color, lineWidth: lineWidth)
             .frame(width: max(r.width, 1), height: max(r.height, 1))
             .offset(x: r.minX, y: r.minY)
             .allowsHitTesting(false)
     }
+
+    /// Mesmo raio dos cantos do visor (ContentView).
+    static let cornerRadius: CGFloat = 18
 
     private func chip(_ text: String, color: Color) -> some View {
         Text(text)

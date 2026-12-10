@@ -72,21 +72,36 @@ struct RoundIconButton: View {
 
 struct ZoomPills: View {
     let stops: [ZoomStop]
-    let current: String
+    /// Zoom atual em "x" (0.5, 1, 2, 3.4...), como no app Câmera.
+    let multiplier: CGFloat
     let onSelect: (ZoomStop) -> Void
+
+    /// O botão aceso é o maior que não passa do zoom atual; ele mostra o valor real (ex.: 3.4×).
+    private var activeLabel: String? {
+        stops.last(where: { $0.multiplier <= multiplier + 0.01 })?.label ?? stops.first?.label
+    }
+
+    private static func text(_ m: CGFloat) -> String {
+        if abs(m - 0.5) < 0.01 { return ".5" }
+        if abs(m - m.rounded()) < 0.05 { return String(Int(m.rounded())) }
+        return String(format: "%.1f", m)
+    }
 
     var body: some View {
         HStack(spacing: 6) {
             ForEach(stops) { stop in
-                let on = stop.label == current
+                let on = stop.label == activeLabel
                 Button {
                     onSelect(stop)
                 } label: {
-                    Text(on ? "\(stop.label)×" : stop.label)
+                    Text(on ? "\(Self.text(multiplier))×" : stop.label)
                         .font(.system(size: on ? 13 : 12, weight: .bold))
+                        .monospacedDigit()
                         .foregroundStyle(on ? Color.dcFocus : Color.white)
-                        .frame(width: on ? 40 : 32, height: on ? 40 : 32)
+                        .frame(width: on ? 42 : 32, height: on ? 42 : 32)
                         .background(Circle().fill(Color.black.opacity(0.55)))
+                        .frame(width: 44, height: 44)          // área de toque maior
+                        .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
             }
@@ -103,7 +118,9 @@ struct ModePicker: View {
     let onSelect: (CaptureMode) -> Void
 
     var body: some View {
-        HStack(spacing: 22) {
+        // Cada modo ocupa uma faixa inteira (largura igual, 44 pt de altura):
+        // tocar perto do nome já conta, sem cair no foco da câmera.
+        HStack(spacing: 0) {
             ForEach(CaptureMode.allCases) { m in
                 Button {
                     onSelect(m)
@@ -112,10 +129,13 @@ struct ModePicker: View {
                         .font(.system(size: 13, weight: .semibold))
                         .tracking(0.6)
                         .foregroundStyle(m == mode ? Color.dcAmber : Color.white.opacity(0.75))
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
         }
+        .padding(.horizontal, 24)
     }
 }
 

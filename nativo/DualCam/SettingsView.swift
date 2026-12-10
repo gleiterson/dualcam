@@ -55,12 +55,15 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    Toggle("Lente fixa (ISO, obturador e foco manuais)", isOn: $store.value.manualLens)
+                    Picker("Painel PRO", selection: $store.value.manualLens) {
+                        Text("Básico").tag(false)
+                        Text("Pro").tag(true)
+                    }
                     Toggle("Espelhar vídeo da câmera frontal", isOn: $store.value.mirrorFront)
                 } header: {
                     Text("Câmera")
                 } footer: {
-                    Text("Com a lente fixa, a troca entre .5×, 1× e 2× fica um pouco mais lenta, mas o painel PRO libera todos os controles. A câmera frontal sempre aparece espelhada na tela; esta opção decide como o vídeo é salvo.")
+                    Text("Básico: as lentes trocam sozinhas, com EV e WB. Pro: libera ISO, obturador e foco; a troca entre .5× e 1× fica um pouco mais lenta. A câmera frontal sempre aparece espelhada na tela; a opção de espelhar decide como o vídeo é salvo.")
                 }
 
                 Section("Áudio") {
