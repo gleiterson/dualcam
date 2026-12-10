@@ -62,7 +62,7 @@ struct SettingsView: View {
                     Toggle("Zebra (áreas estouradas)", isOn: $store.value.zebra)
                     Toggle("Histograma", isOn: $store.value.histogram)
                     Toggle("Etiquetas nas molduras", isOn: $store.value.formatLabels)
-                    Picker("Guia das redes sociais no 9:16", selection: $store.value.socialGuide) {
+                    Picker("Guia de rede social", selection: $store.value.socialGuide) {
                         ForEach(SocialGuide.allCases) { Text($0.rawValue).tag($0) }
                     }
                 } header: {
