@@ -278,10 +278,24 @@ final class CameraEngine: NSObject, ObservableObject {
         }
     }
 
+    private var miniSetting = false
+    private var miniPaused = false
+
     private func setMini(_ s: CaptureSettings) {
-        let on = s.liveMini && s.mode == .dual
+        miniSetting = s.liveMini && s.mode == .dual
+        updateMini()
+    }
+
+    /// Pausa a miniatura enquanto uma tela (Ajustes) cobre o visor.
+    func setMiniPaused(_ paused: Bool) {
+        miniPaused = paused
+        updateMini()
+    }
+
+    private func updateMini() {
+        let on = miniSetting && !miniPaused
         lock.lock(); wantMini = on; lock.unlock()
-        if !on && !isRecording { mini.image = nil }
+        if !miniSetting && !isRecording { mini.image = nil }
     }
 
     private func setAnalysis(zebra: Bool, histogram: Bool) {
@@ -1173,6 +1187,14 @@ final class CameraEngine: NSObject, ObservableObject {
         guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         frameCounter += 1
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        if frameCounter % 300 == 0 {
+            // Atraso entre a captura e a chegada do quadro (a estabilização Cinemática atrasa).
+            let host = CMClockGetTime(CMClockGetHostTimeClock())
+            let lag = CMTimeGetSeconds(CMTimeSubtract(host, pts))
+            if lag.isFinite, lag > 0, lag < 10 {
+                log("Atraso dos quadros: \(Int(lag * 1000)) ms")
+            }
+        }
         var image = CIImage(cvPixelBuffer: pixelBuffer)
         // Segurança: o app trabalha sempre com o quadro em pé. Se a câmera mandar deitado
         // (ângulo ainda não aplicado ou não suportado), o próprio app gira.

@@ -70,8 +70,14 @@ struct ContentView: View {
             if !purchases.loading { checkAccess(firstLook: true) }
         }
         .onChange(of: store.value) { _, newValue in
-            engine.apply(newValue)
+            // Com os Ajustes abertos, a câmera só é reconfigurada quando eles fecham:
+            // reconfigurar a cada toque travava a tela e "devolvia" a escolha (ex.: fps).
+            if !showSettings { engine.apply(newValue) }
             updateMinutes()
+        }
+        .onChange(of: showSettings) { _, open in
+            engine.setMiniPaused(open)
+            if !open { engine.apply(store.value) }
         }
         .onChange(of: engine.bufferSize) { _, _ in updateMinutes() }
         .onChange(of: engine.wantsReview) { _, _ in askReviewIfReady() }
