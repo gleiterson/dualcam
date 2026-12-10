@@ -934,7 +934,6 @@ final class CameraEngine: NSObject, ObservableObject {
         }
     }
 
-    @MainActor
     /// Marca o momento atual da gravação.
     @MainActor
     func addMarker() {
@@ -946,6 +945,7 @@ final class CameraEngine: NSObject, ObservableObject {
         flash("Marca \(markers.count) · \(MarkerChips.text(t))")
     }
 
+    @MainActor
     func haptic(_ style: UIImpactFeedbackGenerator.FeedbackStyle) {
         let generator = UIImpactFeedbackGenerator(style: style)
         generator.impactOccurred()
