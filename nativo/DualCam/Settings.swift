@@ -117,6 +117,7 @@ struct CaptureSettings: Codable, Equatable {
     var fileFormat: FileFormat = .mp4
     var liveMini = true
     var formatLabels = true
+    var socialGuide: SocialGuide = .off
     var microphone = true
     var grid = true
     var level = true
@@ -143,6 +144,7 @@ struct CaptureSettings: Codable, Equatable {
         fileFormat = (try? c.decodeIfPresent(FileFormat.self, forKey: .fileFormat)) ?? d.fileFormat
         liveMini = (try? c.decodeIfPresent(Bool.self, forKey: .liveMini)) ?? d.liveMini
         formatLabels = (try? c.decodeIfPresent(Bool.self, forKey: .formatLabels)) ?? d.formatLabels
+        socialGuide = (try? c.decodeIfPresent(SocialGuide.self, forKey: .socialGuide)) ?? d.socialGuide
         microphone = (try? c.decodeIfPresent(Bool.self, forKey: .microphone)) ?? d.microphone
         grid = (try? c.decodeIfPresent(Bool.self, forKey: .grid)) ?? d.grid
         level = (try? c.decodeIfPresent(Bool.self, forKey: .level)) ?? d.level

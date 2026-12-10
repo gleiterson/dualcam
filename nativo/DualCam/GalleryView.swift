@@ -50,13 +50,21 @@ struct MediaViewer: View {
             ZStack {
                 Color.black.ignoresSafeArea()
                 if ["mp4", "mov"].contains(url.pathExtension.lowercased()) {
-                    VideoPlayer(player: player)
-                        .onAppear {
-                            let p = AVPlayer(url: url)
-                            player = p
-                            p.play()
+                    let marks = MarkerStore.markers(forFilename: url.lastPathComponent)
+                    VStack(spacing: 8) {
+                        VideoPlayer(player: player)
+                        MarkerChips(markers: marks) { t in
+                            player?.seek(to: MarkerChips.seekTime(for: t))
+                            player?.play()
                         }
-                        .onDisappear { player?.pause() }
+                    }
+                    .onAppear {
+                        let p = AVPlayer(url: url)
+                        player = p
+                        if let first = marks.first { p.seek(to: MarkerChips.seekTime(for: first)) }
+                        p.play()
+                    }
+                    .onDisappear { player?.pause() }
                 } else if let image = UIImage(contentsOfFile: url.path) {
                     Image(uiImage: image).resizable().scaledToFit()
                 }
@@ -102,6 +110,7 @@ struct AssetViewer: View {
     @State private var player: AVPlayer?
     @State private var image: UIImage?
     @State private var shareURL: URL?
+    @State private var marks: [Double] = []
 
     var body: some View {
         NavigationStack {
@@ -109,7 +118,13 @@ struct AssetViewer: View {
                 Color.black.ignoresSafeArea()
                 if asset.mediaType == .video {
                     if let player {
-                        VideoPlayer(player: player)
+                        VStack(spacing: 8) {
+                            VideoPlayer(player: player)
+                            MarkerChips(markers: marks) { t in
+                                player.seek(to: MarkerChips.seekTime(for: t))
+                                player.play()
+                            }
+                        }
                     } else {
                         ProgressView()
                     }
@@ -132,8 +147,12 @@ struct AssetViewer: View {
         }
         .task {
             if asset.mediaType == .video {
+                if let name = PHAssetResource.assetResources(for: asset).first?.originalFilename {
+                    marks = MarkerStore.markers(forFilename: name)
+                }
                 if let item = await PhotoLibrary.playerItem(for: asset) {
                     let p = AVPlayer(playerItem: item)
+                    if let first = marks.first { _ = await p.seek(to: MarkerChips.seekTime(for: first)) }
                     player = p
                     p.play()
                 }

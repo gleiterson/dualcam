@@ -55,7 +55,9 @@ enum PhotoLibrary {
             for item in items {
                 let request = PHAssetCreationRequest.forAsset()
                 request.creationDate = date
-                request.addResource(with: item.isVideo ? .video : .photo, fileURL: item.url, options: nil)
+                let options = PHAssetResourceCreationOptions()
+                options.originalFilename = item.url.lastPathComponent
+                request.addResource(with: item.isVideo ? .video : .photo, fileURL: item.url, options: options)
                 if let p = request.placeholderForCreatedAsset { placeholders.append(p) }
             }
             PHAssetCollectionChangeRequest(for: collection)?.addAssets(placeholders as NSArray)

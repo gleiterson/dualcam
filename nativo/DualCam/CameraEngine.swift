@@ -88,6 +88,9 @@ final class CameraEngine: NSObject, ObservableObject {
     @Published var isRecording = false
     @Published var isBusy = false
     @Published var elapsed: TimeInterval = 0
+    /// Marcas da gravação atual (segundos desde o início).
+    @Published private(set) var markers: [Double] = []
+    private var recordingKey: String?
     @Published var statusMessage: String?
     @Published var position: AVCaptureDevice.Position = .back
     @Published var caps = CameraCaps()
@@ -932,6 +935,17 @@ final class CameraEngine: NSObject, ObservableObject {
     }
 
     @MainActor
+    /// Marca o momento atual da gravação.
+    @MainActor
+    func addMarker() {
+        guard isRecording, let start = recordStartDate else { return }
+        let t = Date().timeIntervalSince(start)
+        if let last = markers.last, t - last < 1 { return }   // toque duplo sem querer
+        markers.append(t)
+        haptic(.rigid)
+        flash("Marca \(markers.count) · \(MarkerChips.text(t))")
+    }
+
     func haptic(_ style: UIImpactFeedbackGenerator.FeedbackStyle) {
         let generator = UIImpactFeedbackGenerator(style: style)
         generator.impactOccurred()
@@ -969,10 +983,12 @@ final class CameraEngine: NSObject, ObservableObject {
             angle: orientation.fileAngle(front: front),
             mirror: front && s.mirrorFront)
         haptic(.light)
+        let stamp = RecordingFiles.stamp()
+        markers = []
+        recordingKey = "FlowTake_\(stamp)"
 
         dataQueue.async {
             let folder = RecordingFiles.folder
-            let stamp = RecordingFiles.stamp()
             let audioSettings: [String: Any]? = s.microphone
                 ? self.audioOutput.recommendedAudioSettingsForAssetWriter(writingTo: s.fileFormat.fileType) as? [String: Any]
                 : nil
@@ -1043,6 +1059,8 @@ final class CameraEngine: NSObject, ObservableObject {
         haptic(.light)
         let settings = uiSettings
         let date = recordStartDate ?? Date()
+        if let key = recordingKey { MarkerStore.save(markers, key: key) }
+        recordingKey = nil
 
         dataQueue.async {
             self.recordingActive = false

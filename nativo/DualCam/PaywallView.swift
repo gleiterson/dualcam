@@ -57,12 +57,17 @@ struct PaywallView: View {
 
     private var header: some View {
         VStack(spacing: 12) {
-            Image("Logo")
-                .resizable()
-                .frame(width: 96, height: 96)
-                .accessibilityHidden(true)
-            (Text("Flow").foregroundStyle(.white) + Text("Take").foregroundStyle(amber))
-                .font(.system(size: 34, weight: .bold))
+            HStack(spacing: 10) {
+                Image("Logo")
+                    .resizable()
+                    .frame(width: 44, height: 44)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .accessibilityHidden(true)
+                (Text("Flow").foregroundStyle(.white) + Text("Take").foregroundStyle(amber))
+                    .font(.system(size: 34, weight: .bold))
+            }
+            DualIllustration(amber: amber, cyan: cyan)
+                .padding(.vertical, 6)
             Text("Um take. Dois formatos.")
                 .font(.system(size: 17, weight: .medium))
                 .foregroundStyle(Color(white: 0.75))

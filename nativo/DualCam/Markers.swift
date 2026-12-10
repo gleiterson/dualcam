@@ -1,0 +1,126 @@
+import SwiftUI
+import AVFoundation
+
+/// Marcas feitas durante a gravação. Ficam num arquivo do app, ligadas ao nome do take
+/// (os dois vídeos do mesmo take compartilham as marcas).
+enum MarkerStore {
+    private static var fileURL: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("marcas.json")
+    }
+
+    private static func load() -> [String: [Double]] {
+        guard let data = try? Data(contentsOf: fileURL),
+              let dict = try? JSONDecoder().decode([String: [Double]].self, from: data) else { return [:] }
+        return dict
+    }
+
+    /// "FlowTake_20261210_191200_vertical_9x16.mov" → "FlowTake_20261210_191200"
+    static func key(forFilename name: String) -> String {
+        var base = (name as NSString).deletingPathExtension
+        for suffix in ["_vertical_9x16", "_horizontal_16x9", "_9x16", "_16x9"] where base.hasSuffix(suffix) {
+            base = String(base.dropLast(suffix.count))
+            break
+        }
+        return base
+    }
+
+    static func save(_ times: [Double], key: String) {
+        guard !times.isEmpty else { return }
+        var dict = load()
+        dict[key] = times.sorted()
+        if let data = try? JSONEncoder().encode(dict) { try? data.write(to: fileURL, options: .atomic) }
+        log("Marcas salvas (\(times.count)) em \(key)")
+    }
+
+    static func markers(forFilename name: String) -> [Double] {
+        load()[key(forFilename: name)] ?? []
+    }
+}
+
+/// Fileira de marcas embaixo do vídeo: toque para pular para o momento.
+struct MarkerChips: View {
+    let markers: [Double]
+    let onSelect: (Double) -> Void
+
+    var body: some View {
+        if !markers.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    Image(systemName: "bookmark.fill")
+                        .foregroundStyle(Color.dcAmber)
+                        .accessibilityHidden(true)
+                    ForEach(Array(markers.enumerated()), id: \.offset) { _, t in
+                        Button { onSelect(t) } label: {
+                            Text(Self.text(t))
+                                .font(.system(size: 14, weight: .semibold).monospacedDigit())
+                                .foregroundStyle(.black)
+                                .padding(.horizontal, 12)
+                                .frame(height: 32)
+                                .background(Capsule().fill(Color.dcAmber))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Ir para a marca em \(Self.text(t))")
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+            .frame(height: 44)
+        }
+    }
+
+    static func text(_ t: Double) -> String {
+        let s = Int(t.rounded(.down))
+        return String(format: "%d:%02d", s / 60, s % 60)
+    }
+
+    /// Começa um pouco antes da marca: normalmente se marca logo depois do momento bom.
+    static func seekTime(for t: Double) -> CMTime {
+        CMTime(seconds: max(0, t - 2), preferredTimescale: 600)
+    }
+}
+
+// MARK: - Guias das redes
+
+/// Onde ficam os botões e a legenda de cada rede no vídeo 9:16 (valores aproximados).
+enum SocialGuide: String, CaseIterable, Identifiable, Codable {
+    case off = "Desligado"
+    case tiktok = "TikTok"
+    case reels = "Reels"
+    case shorts = "Shorts"
+    var id: String { rawValue }
+
+    /// Zonas no 9:16 em pé, de 0 a 1 (x, y, largura, altura).
+    var zones: [CGRect] {
+        switch self {
+        case .off: return []
+        case .tiktok: return [CGRect(x: 0, y: 0, width: 1, height: 0.08),
+                              CGRect(x: 0.87, y: 0.40, width: 0.13, height: 0.42),
+                              CGRect(x: 0, y: 0.80, width: 1, height: 0.20)]
+        case .reels: return [CGRect(x: 0, y: 0, width: 1, height: 0.10),
+                             CGRect(x: 0.87, y: 0.50, width: 0.13, height: 0.32),
+                             CGRect(x: 0, y: 0.80, width: 1, height: 0.20)]
+        case .shorts: return [CGRect(x: 0, y: 0, width: 1, height: 0.08),
+                              CGRect(x: 0.86, y: 0.45, width: 0.14, height: 0.37),
+                              CGRect(x: 0, y: 0.82, width: 1, height: 0.18)]
+        }
+    }
+
+    /// Leva uma zona do 9:16 em pé para a tela, conforme o jeito que o celular está.
+    static func screenRect(_ z: CGRect, in r: CGRect, orientation: HoldOrientation) -> CGRect {
+        switch orientation {
+        case .portrait:
+            return CGRect(x: r.minX + z.minX * r.width, y: r.minY + z.minY * r.height,
+                          width: z.width * r.width, height: z.height * r.height)
+        case .upsideDown:
+            return CGRect(x: r.maxX - z.maxX * r.width, y: r.maxY - z.maxY * r.height,
+                          width: z.width * r.width, height: z.height * r.height)
+        case .landscapeLeft:   // em cima para quem segura = direita da tela
+            return CGRect(x: r.maxX - z.maxY * r.width, y: r.minY + z.minX * r.height,
+                          width: z.height * r.width, height: z.width * r.height)
+        case .landscapeRight:  // em cima para quem segura = esquerda da tela
+            return CGRect(x: r.minX + z.minY * r.width, y: r.maxY - z.maxX * r.height,
+                          width: z.height * r.width, height: z.width * r.height)
+        }
+    }
+}

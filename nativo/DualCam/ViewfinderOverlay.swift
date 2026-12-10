@@ -15,6 +15,7 @@ struct ViewfinderOverlay: View {
     let bandLocked: Bool
     let showGrid: Bool
     var showLabels: Bool = true
+    var socialGuide: SocialGuide = .off
     let zebra: CGImage?
     let showLevel: Bool
     let levelAngle: Double
@@ -53,6 +54,11 @@ struct ViewfinderOverlay: View {
                 dims(size: size, frame: showFrame ? fRect : nil, band: showBand ? bRect : nil)
 
                 if showGrid { grid(size: size) }
+
+                // Guia das redes: só no recorte 9:16 (o quadro em pé ou a faixa com o celular deitado).
+                if socialGuide != .off, let vertical = landscape ? (showBand ? bRect : nil) : (showFrame ? fRect : nil) {
+                    guide(in: vertical)
+                }
 
                 if showFrame {
                     frameBox(fRect, in: size, color: isRecording ? .dcRec : .dcAmber, lineWidth: 3)
@@ -167,6 +173,28 @@ struct ViewfinderOverlay: View {
             }
             return CGPoint(x: r.minX + Self.edgeInset, y: y)
         }
+    }
+
+    private func guide(in r: CGRect) -> some View {
+        let zones = socialGuide.zones.map { SocialGuide.screenRect($0, in: r, orientation: orientation) }
+        let caption = zones.last ?? .zero
+        return ZStack(alignment: .topLeading) {
+            ForEach(Array(zones.enumerated()), id: \.offset) { _, z in
+                Rectangle()
+                    .fill(Color.black.opacity(0.32))
+                    .overlay(Rectangle().strokeBorder(Color.white.opacity(0.55),
+                                                      style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
+                    .frame(width: z.width, height: z.height)
+                    .offset(x: z.minX, y: z.minY)
+            }
+            Text("Legenda \(socialGuide.rawValue)")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Color.white.opacity(0.8))
+                .fixedSize()
+                .followsDevice(orientation)
+                .position(x: caption.midX, y: caption.midY)
+        }
+        .allowsHitTesting(false)
     }
 
     private func showFocus(at p: CGPoint) {

@@ -180,6 +180,7 @@ struct ContentView: View {
                         bandLocked: bandLocked,
                         showGrid: settings.grid,
                         showLabels: settings.formatLabels,
+                        socialGuide: settings.socialGuide,
                         zebra: settings.zebra ? engine.zebraImage : nil,
                         showLevel: settings.level && motion.isUpright,
                         levelAngle: motion.angle,
@@ -433,10 +434,28 @@ struct ContentView: View {
 
     private var recordingBottomBar: some View {
         HStack {
-            RoundIconButton(systemName: "camera.fill") {
-                engine.takePhoto(mode: settings.mode == .photo ? .dual : settings.mode, orientation: engine.recordingOrientation)
+            HStack(spacing: 14) {
+                RoundIconButton(systemName: "camera.fill") {
+                    engine.takePhoto(mode: settings.mode == .photo ? .dual : settings.mode, orientation: engine.recordingOrientation)
+                }
+                .followsDevice(iconOrientation)
+                RoundIconButton(systemName: engine.markers.isEmpty ? "bookmark" : "bookmark.fill",
+                                active: !engine.markers.isEmpty) {
+                    engine.addMarker()
+                }
+                .overlay(alignment: .topTrailing) {
+                    if !engine.markers.isEmpty {
+                        Text("\(engine.markers.count)")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(.black)
+                            .frame(minWidth: 18, minHeight: 18)
+                            .background(Circle().fill(Color.dcAmber))
+                            .offset(x: 4, y: -4)
+                    }
+                }
+                .followsDevice(iconOrientation)
+                .accessibilityLabel("Marcar este momento")
             }
-            .followsDevice(iconOrientation)
             Spacer()
             RecordButton(isRecording: true, isPhoto: false) { mainAction() }
                 .disabled(engine.isBusy)

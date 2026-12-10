@@ -62,8 +62,13 @@ struct SettingsView: View {
                     Toggle("Zebra (áreas estouradas)", isOn: $store.value.zebra)
                     Toggle("Histograma", isOn: $store.value.histogram)
                     Toggle("Etiquetas nas molduras", isOn: $store.value.formatLabels)
+                    Picker("Guia das redes no 9:16", selection: $store.value.socialGuide) {
+                        ForEach(SocialGuide.allCases) { Text($0.rawValue).tag($0) }
+                    }
                 } header: {
                     Text("Ajudas no visor")
+                } footer: {
+                    Text("O guia sombreia, no 9:16, onde a rede coloca os botões e a legenda. As áreas são aproximadas e não aparecem no vídeo.")
                 }
 
                 Section {
