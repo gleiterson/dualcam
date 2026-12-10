@@ -73,6 +73,7 @@ struct SettingsView: View {
                     Toggle("Zebra (áreas estouradas)", isOn: $store.value.zebra)
                     Toggle("Histograma", isOn: $store.value.histogram)
                     Toggle("Miniatura do outro formato no Dual", isOn: $store.value.liveMini)
+                    Toggle("Etiquetas 9:16 e 16:9 nas molduras", isOn: $store.value.formatLabels)
                 } header: {
                     Text("Ajudas no visor")
                 } footer: {

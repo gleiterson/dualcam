@@ -182,6 +182,7 @@ struct ContentView: View {
                         isRecording: engine.isRecording,
                         bandLocked: bandLocked,
                         showGrid: settings.grid,
+                        showLabels: settings.formatLabels,
                         zebra: settings.zebra ? engine.zebraImage : nil,
                         showLevel: settings.level && motion.isUpright,
                         levelAngle: motion.angle,

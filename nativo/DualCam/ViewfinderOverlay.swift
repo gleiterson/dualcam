@@ -14,6 +14,7 @@ struct ViewfinderOverlay: View {
     let isRecording: Bool
     let bandLocked: Bool
     let showGrid: Bool
+    var showLabels: Bool = true
     let zebra: CGImage?
     let showLevel: Bool
     let levelAngle: Double
@@ -55,15 +56,19 @@ struct ViewfinderOverlay: View {
 
                 if showFrame {
                     frameBox(fRect, in: size, color: isRecording ? .dcRec : .dcAmber, lineWidth: 3)
-                    chip(frameLabel, color: .dcAmber)
-                        .followsDevice(orientation)
-                        .position(frameChipPosition(fRect, in: size))
+                    if showLabels {
+                        chip(frameLabel, color: .dcAmber)
+                            .followsDevice(orientation)
+                            .position(frameChipPosition(fRect, in: size))
+                    }
                 }
                 if showBand {
                     frameBox(bRect, in: size, color: .dcCyan, lineWidth: 2.5)
-                    chip(bandLabel, color: .dcCyan)
-                        .followsDevice(orientation)
-                        .position(bandChipPosition(bRect, frame: showFrame ? fRect : nil, in: size))
+                    if showLabels {
+                        chip(bandLabel, color: .dcCyan)
+                            .followsDevice(orientation)
+                            .position(bandChipPosition(bRect, frame: showFrame ? fRect : nil, in: size))
+                    }
                     if !bandLocked {
                         bandHandle
                             .position(x: bRect.midX, y: bRect.maxY)
