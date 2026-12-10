@@ -47,6 +47,27 @@ enum PhotoLibrary {
         return PHAssetCollection.fetchAssetCollections(with: .album, subtype: .any, options: options).firstObject
     }
 
+    /// Salva cortes no álbum. Cada grupo (o mesmo trecho em 9:16 e 16:9) recebe a mesma data,
+    /// e grupos diferentes ficam 2 s afastados, para a galeria juntar certo.
+    static func saveClips(_ groups: [[URL]]) async throws {
+        let collection = try await album()
+        let base = Date()
+        try await PHPhotoLibrary.shared().performChanges {
+            var placeholders: [PHObjectPlaceholder] = []
+            for (i, group) in groups.enumerated() {
+                for url in group {
+                    let request = PHAssetCreationRequest.forAsset()
+                    request.creationDate = base.addingTimeInterval(Double(i) * 2)
+                    let options = PHAssetResourceCreationOptions()
+                    options.originalFilename = url.lastPathComponent
+                    request.addResource(with: .video, fileURL: url, options: options)
+                    if let p = request.placeholderForCreatedAsset { placeholders.append(p) }
+                }
+            }
+            PHAssetCollectionChangeRequest(for: collection)?.addAssets(placeholders as NSArray)
+        }
+    }
+
     /// Salva os arquivos no álbum, todos com a mesma data (assim a galeria sabe que são da mesma tomada).
     static func save(_ items: [ReviewItem], date: Date) async throws {
         let collection = try await album()

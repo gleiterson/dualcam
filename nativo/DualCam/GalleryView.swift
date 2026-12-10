@@ -111,6 +111,11 @@ struct AssetViewer: View {
     @State private var image: UIImage?
     @State private var shareURL: URL?
     @State private var marks: [Double] = []
+    @State private var sibling: PHAsset?
+    @State private var pendingJob: ClipMaker.Job?
+    @State private var askBoth = false
+    @State private var working = false
+    @State private var resultText: String?
 
     var body: some View {
         NavigationStack {
@@ -120,9 +125,23 @@ struct AssetViewer: View {
                     if let player {
                         VStack(spacing: 8) {
                             VideoPlayer(player: player)
-                            MarkerChips(markers: marks) { t in
-                                player.seek(to: MarkerChips.seekTime(for: t))
-                                player.play()
+                            HStack(spacing: 0) {
+                                if !marks.isEmpty { cutMenu.padding(.leading, 16) }
+                                MarkerChips(markers: marks) { t in
+                                    player.seek(to: MarkerChips.seekTime(for: t))
+                                    player.play()
+                                }
+                            }
+                        }
+                        .overlay {
+                            if working {
+                                ZStack {
+                                    Color.black.opacity(0.5).ignoresSafeArea()
+                                    VStack(spacing: 10) {
+                                        ProgressView().controlSize(.large).tint(.white)
+                                        Text("Cortando…").foregroundStyle(.white)
+                                    }
+                                }
                             }
                         }
                     } else {
@@ -149,6 +168,7 @@ struct AssetViewer: View {
             if asset.mediaType == .video {
                 if let name = PHAssetResource.assetResources(for: asset).first?.originalFilename {
                     marks = MarkerStore.markers(forFilename: name)
+                    if !marks.isEmpty { sibling = await Self.findSibling(of: asset, name: name) }
                 }
                 if let item = await PhotoLibrary.playerItem(for: asset) {
                     let p = AVPlayer(playerItem: item)
@@ -162,6 +182,103 @@ struct AssetViewer: View {
             shareURL = await PhotoLibrary.exportFile(for: asset)
         }
         .onDisappear { player?.pause() }
+        .confirmationDialog("Cortar qual vídeo?", isPresented: $askBoth, titleVisibility: .visible) {
+            Button("Só este (\(Self.format(asset)))") { if let job = pendingJob { run(job, both: false) } }
+            if let sibling {
+                Button("Este e o \(Self.format(sibling)) também") { if let job = pendingJob { run(job, both: true) } }
+            }
+            Button("Cancelar", role: .cancel) {}
+        } message: {
+            Text("Os cortes viram vídeos novos no álbum. O original não muda.")
+        }
+        .alert("Cortes", isPresented: Binding(get: { resultText != nil }, set: { if !$0 { resultText = nil } })) {
+            Button("OK") {}
+        } message: {
+            Text(resultText ?? "")
+        }
+    }
+
+    // MARK: Cortes nas marcas
+
+    private var cutMenu: some View {
+        Menu {
+            Section("Salvar clipe (\(CaptureSettings.saved().clipSeconds) s antes e depois)") {
+                ForEach(Array(marks.enumerated()), id: \.offset) { i, t in
+                    Button("Clipe da marca \(i + 1) · \(MarkerChips.text(t))") { request(.clip(t)) }
+                }
+            }
+            Button {
+                request(.split)
+            } label: {
+                Label("Dividir o vídeo nas marcas (\(marks.count + 1) partes)", systemImage: "square.split.2x1")
+            }
+        } label: {
+            Image(systemName: "scissors")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.black)
+                .frame(width: 40, height: 32)
+                .background(Capsule().fill(Color.white))
+        }
+        .accessibilityLabel("Cortar nas marcas")
+        .disabled(working)
+    }
+
+    private func request(_ job: ClipMaker.Job) {
+        pendingJob = job
+        if sibling != nil { askBoth = true } else { run(job, both: false) }
+    }
+
+    private func run(_ job: ClipMaker.Job, both: Bool) {
+        guard !working else { return }
+        working = true
+        player?.pause()
+        let seconds = Double(CaptureSettings.saved().clipSeconds)
+        var sources = [asset]
+        if both, let sibling { sources.append(sibling) }
+        Task {
+            var perSource: [[URL]] = []
+            for src in sources {
+                guard let url = await PhotoLibrary.exportFile(for: src) else { continue }
+                let ranges = ClipMaker.ranges(for: job, markers: marks, duration: src.duration, seconds: seconds)
+                perSource.append(await ClipMaker.cut(url, ranges: ranges, job: job))
+            }
+            // Agrupa o mesmo trecho dos dois formatos (a galeria mostra como um take).
+            let count = perSource.map(\.count).max() ?? 0
+            let groups = (0..<count).map { i in perSource.compactMap { i < $0.count ? $0[i] : nil } }
+            let total = groups.reduce(0) { $0 + $1.count }
+            var message: String
+            if total == 0 {
+                message = "Não consegui cortar este vídeo (veja os logs)."
+            } else {
+                do {
+                    try await PhotoLibrary.saveClips(groups)
+                    message = total == 1 ? "1 vídeo novo salvo no álbum FlowTake." : "\(total) vídeos novos salvos no álbum FlowTake."
+                } catch {
+                    log("ERRO ao salvar cortes: \(error.localizedDescription)")
+                    message = "Não consegui salvar os cortes no Fotos."
+                }
+            }
+            groups.flatMap { $0 }.forEach { try? FileManager.default.removeItem(at: $0) }
+            working = false
+            resultText = message
+        }
+    }
+
+    private static func format(_ a: PHAsset) -> String {
+        a.pixelHeight > a.pixelWidth ? "9:16" : "16:9"
+    }
+
+    /// O outro formato do mesmo take (mesmo nome-base de arquivo).
+    private static func findSibling(of asset: PHAsset, name: String) async -> PHAsset? {
+        let key = MarkerStore.key(forFilename: name)
+        let id = asset.localIdentifier
+        return await Task.detached(priority: .userInitiated) {
+            PhotoLibrary.fetchAssets().first { other in
+                guard other.localIdentifier != id, other.mediaType == .video,
+                      let n = PHAssetResource.assetResources(for: other).first?.originalFilename else { return false }
+                return MarkerStore.key(forFilename: n) == key
+            }
+        }.value
     }
 }
 
@@ -214,7 +331,12 @@ struct GalleryView: View {
                     Button { openPhotosApp() } label: { Label("Fotos", systemImage: "photo.on.rectangle") }
                 }
             }
-            .sheet(item: $viewing) { item in
+            .sheet(item: $viewing, onDismiss: {
+                Task {
+                    await store.reload()
+                    onChange()
+                }
+            }) { item in
                 AssetViewer(asset: item.asset)
             }
             .sheet(isPresented: Binding(get: { !sharing.isEmpty }, set: { if !$0 { sharing = [] } })) {

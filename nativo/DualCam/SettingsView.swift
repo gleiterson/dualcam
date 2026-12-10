@@ -83,6 +83,14 @@ struct SettingsView: View {
                     Text("Básico: as lentes trocam sozinhas, com EV e WB. Pro: libera ISO, obturador e foco; a troca entre .5× e 1× fica um pouco mais lenta. A câmera frontal sempre aparece espelhada na tela; a opção de espelhar decide como o vídeo é salvo.")
                 }
 
+                Section {
+                    ChoiceBar(options: [3, 5], selection: $store.value.clipSeconds) { "\($0) s antes e depois" }
+                } header: {
+                    Text("Clipe do marcador")
+                } footer: {
+                    Text("No álbum do app, a tesoura embaixo do vídeo salva um clipe em volta de uma marca ou divide o vídeo nas marcas. O original não muda: os cortes viram vídeos novos no álbum.")
+                }
+
                 Section("Áudio") {
                     Toggle("Microfone", isOn: $store.value.microphone)
                 }

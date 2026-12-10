@@ -124,3 +124,72 @@ enum SocialGuide: String, CaseIterable, Identifiable, Codable {
         }
     }
 }
+
+// MARK: - Cortes nas marcas
+
+/// Corta vídeos sem recodificar (rápido e sem perder qualidade). O original não é alterado.
+enum ClipMaker {
+    enum Job: Equatable {
+        case clip(Double)     // trecho em volta de uma marca
+        case split            // uma parte para cada trecho entre as marcas
+    }
+
+    /// Trechos (em segundos) que um pedido gera.
+    static func ranges(for job: Job, markers: [Double], duration: Double, seconds: Double) -> [ClosedRange<Double>] {
+        switch job {
+        case .clip(let t):
+            let start = max(0, t - seconds), end = min(duration, t + seconds)
+            return end - start >= 0.5 ? [start...end] : []
+        case .split:
+            let cuts = markers.filter { $0 > 0.5 && $0 < duration - 0.5 }.sorted()
+            let bounds = [0] + cuts + [duration]
+            return zip(bounds, bounds.dropFirst()).compactMap { a, b in b - a >= 1 ? a...b : nil }
+        }
+    }
+
+    static func name(base: String, job: Job, index: Int, ext: String) -> String {
+        switch job {
+        case .clip(let t):
+            let s = Int(t.rounded(.down))
+            return "\(base)_clipe_\(s / 60)m\(String(format: "%02d", s % 60))s.\(ext)"
+        case .split:
+            return "\(base)_parte\(index + 1).\(ext)"
+        }
+    }
+
+    /// Corta `source` em cada trecho; devolve os arquivos criados (na ordem dos trechos).
+    static func cut(_ source: URL, ranges: [ClosedRange<Double>], job: Job) async -> [URL] {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Cortes", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let base = (source.lastPathComponent as NSString).deletingPathExtension
+        let ext = source.pathExtension.isEmpty ? "mp4" : source.pathExtension.lowercased()
+        var out: [URL] = []
+        for (i, r) in ranges.enumerated() {
+            let dst = folder.appendingPathComponent(name(base: base, job: job, index: i, ext: ext))
+            if await export(source, range: r, to: dst) { out.append(dst) }
+        }
+        return out
+    }
+
+    private static func export(_ source: URL, range: ClosedRange<Double>, to dst: URL) async -> Bool {
+        try? FileManager.default.removeItem(at: dst)
+        let asset = AVURLAsset(url: source)
+        guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough) else {
+            log("ERRO corte: sem sessão de exportação")
+            return false
+        }
+        session.outputURL = dst
+        session.outputFileType = dst.pathExtension == "mov" ? .mov : .mp4
+        session.timeRange = CMTimeRange(start: CMTime(seconds: range.lowerBound, preferredTimescale: 600),
+                                        end: CMTime(seconds: range.upperBound, preferredTimescale: 600))
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            session.exportAsynchronously { c.resume() }
+        }
+        if session.status == .completed {
+            log("Corte salvo: \(dst.lastPathComponent)")
+            return true
+        }
+        log("ERRO corte \(dst.lastPathComponent): \(session.error?.localizedDescription ?? "status \(session.status.rawValue)")")
+        return false
+    }
+}

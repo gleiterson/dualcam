@@ -118,6 +118,8 @@ struct CaptureSettings: Codable, Equatable {
     var liveMini = true
     var formatLabels = true
     var socialGuide: SocialGuide = .off
+    /// Clipe do marcador: segundos antes e depois da marca (3 ou 5).
+    var clipSeconds = 5
     var microphone = true
     var grid = true
     var level = true
@@ -145,6 +147,7 @@ struct CaptureSettings: Codable, Equatable {
         liveMini = (try? c.decodeIfPresent(Bool.self, forKey: .liveMini)) ?? d.liveMini
         formatLabels = (try? c.decodeIfPresent(Bool.self, forKey: .formatLabels)) ?? d.formatLabels
         socialGuide = (try? c.decodeIfPresent(SocialGuide.self, forKey: .socialGuide)) ?? d.socialGuide
+        clipSeconds = (try? c.decodeIfPresent(Int.self, forKey: .clipSeconds)) ?? d.clipSeconds
         microphone = (try? c.decodeIfPresent(Bool.self, forKey: .microphone)) ?? d.microphone
         grid = (try? c.decodeIfPresent(Bool.self, forKey: .grid)) ?? d.grid
         level = (try? c.decodeIfPresent(Bool.self, forKey: .level)) ?? d.level
@@ -187,6 +190,13 @@ final class SettingsStore: ObservableObject {
                 UserDefaults.standard.set(data, forKey: Self.key)
             }
         }
+    }
+
+    /// Ajustes salvos, para telas que não recebem o SettingsStore (ex.: galeria).
+    static func saved() -> CaptureSettings {
+        guard let data = UserDefaults.standard.data(forKey: key),
+              let saved = try? JSONDecoder().decode(CaptureSettings.self, from: data) else { return CaptureSettings() }
+        return saved
     }
 
     init() {
