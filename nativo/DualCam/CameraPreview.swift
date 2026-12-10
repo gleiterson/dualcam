@@ -4,6 +4,8 @@ import AVFoundation
 /// Preview ao vivo da câmera, girado para retrato.
 struct CameraPreview: UIViewRepresentable {
     let session: AVCaptureSession
+    /// Muda a cada reconfiguração (troca de câmera), para reaplicar a rotação do preview.
+    var configVersion: Int = 0
 
     func makeUIView(context: Context) -> PreviewUIView {
         let view = PreviewUIView()

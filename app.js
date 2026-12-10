@@ -31,13 +31,15 @@
 
   // ---------------------------------------------------------------- Ajustes
   const DEFAULTS = {
-    mode: 'dual', resolution: 1080, fps: 30, quality: 'std', request4k: true, mirrorFront: true,
+    mode: 'dual', resolution: 1080, fps: 30, quality: 'std', request4k: false, mirrorFront: true,
     bandStart: 0.5, grid: true, level: true, zebra: false, histogram: false
   };
   const settings = (() => {
     try { return Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('dualcam.settings') || '{}')); }
     catch (e) { return Object.assign({}, DEFAULTS); }
   })();
+  // v2: 4K deixou de ser o padrão (no Safari do iPhone ele causa atraso na imagem).
+  if (settings.v !== 2) { settings.request4k = false; settings.v = 2; }
   function saveSettings() {
     try { localStorage.setItem('dualcam.settings', JSON.stringify(settings)); } catch (e) { /* sem armazenamento */ }
   }
@@ -1237,7 +1239,7 @@
   setMode(settings.mode);
   refreshSettingsUI();
   refreshGalleryThumb();
-  log(`DualCam web 0.2.1 • ${navigator.userAgent}`);
+  log(`DualCam web 0.2.2 • ${navigator.userAgent}`);
   log(`Gravador: ${pickMime() || 'indisponível'} • instalado: ${standalone}`);
 
   if ('serviceWorker' in navigator) {

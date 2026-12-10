@@ -1,11 +1,5 @@
 import AVFoundation
 
-enum CodecChoice: String, CaseIterable, Identifiable {
-    case h264 = "H.264"
-    case hevc = "HEVC"
-    var id: String { rawValue }
-}
-
 /// Um arquivo de saída (vídeo + áudio). O app usa dois: o 9:16 e o 16:9.
 final class TrackWriter {
     let name: String

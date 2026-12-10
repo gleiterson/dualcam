@@ -17,8 +17,11 @@ struct CropLayout {
     let bufferSize: CGSize
 
     /// Tamanho gravado (orientação do sensor) de cada arquivo.
-    static let verticalStoredSize = CGSize(width: 1920, height: 1080)    // aparece como 1080x1920
-    static let horizontalStoredSize = CGSize(width: 1080, height: 1920)  // aparece como 1920x1080
+    /// O 9:16 é gravado "deitado" (ex.: 1920x1080) e aparece em pé (1080x1920) por causa da rotação.
+    static func storedSize(vertical: Bool, resolution: OutputResolution) -> CGSize {
+        let long = CGFloat(resolution.longSide), short = CGFloat(resolution.shortSide)
+        return vertical ? CGSize(width: long, height: short) : CGSize(width: short, height: long)
+    }
 
     static func even(_ value: CGFloat) -> CGFloat {
         CGFloat(Int(value) & ~1)
@@ -77,8 +80,9 @@ struct CropLayout {
     }
 
     /// Converte um toque na tela (0...1) em ponto de interesse da câmera (espaço do sensor).
-    func devicePoint(forDisplayPoint p: CGPoint) -> CGPoint {
-        CGPoint(x: p.y, y: 1 - p.x)
+    func devicePoint(forDisplayPoint p: CGPoint, mirrored: Bool = false) -> CGPoint {
+        let x = mirrored ? 1 - p.x : p.x
+        return CGPoint(x: p.y, y: 1 - x)
     }
 
     /// Pixels reais do sensor usados em cada recorte, na orientação da cena (largura x altura).

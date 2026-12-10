@@ -1,0 +1,292 @@
+import SwiftUI
+import AVKit
+
+/// Abre o app Fotos.
+@MainActor
+func openPhotosApp() {
+    if let url = URL(string: "photos-redirect://") {
+        UIApplication.shared.open(url)
+    }
+}
+
+// MARK: - Miniatura carregada em segundo plano
+
+struct ThumbnailView: View {
+    let url: URL
+    var maxSide: CGFloat = 220
+    @State private var image: UIImage?
+
+    var body: some View {
+        ZStack {
+            Color.white.opacity(0.06)
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                ProgressView()
+            }
+        }
+        .clipped()
+        .task(id: url) {
+            let u = url, side = maxSide
+            image = await Task.detached(priority: .utility) {
+                Thumbnails.make(for: u, maxSide: side)
+            }.value
+        }
+    }
+}
+
+// MARK: - Ver um arquivo
+
+struct MediaViewer: View {
+    let url: URL
+    @Environment(\.dismiss) private var dismiss
+    @State private var player: AVPlayer?
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                Color.black.ignoresSafeArea()
+                if url.pathExtension.lowercased() == "mp4" {
+                    VideoPlayer(player: player)
+                        .onAppear {
+                            let p = AVPlayer(url: url)
+                            player = p
+                            p.play()
+                        }
+                        .onDisappear { player?.pause() }
+                } else if let image = UIImage(contentsOfFile: url.path) {
+                    Image(uiImage: image).resizable().scaledToFit()
+                }
+            }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { Button("Fechar") { dismiss() } }
+                ToolbarItem(placement: .topBarTrailing) {
+                    ShareLink(item: url) { Image(systemName: "square.and.arrow.up") }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Galeria do app
+
+struct GalleryView: View {
+    @StateObject private var store = RecordingStore()
+    @Environment(\.dismiss) private var dismiss
+    @State private var viewing: URL?
+    @State private var confirmDeleteAll = false
+    let onChange: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if store.sessions.isEmpty {
+                    VStack(spacing: 12) {
+                        Image(systemName: "film.stack").font(.system(size: 40)).foregroundStyle(.secondary)
+                        Text("Nenhuma gravação guardada no app.").foregroundStyle(.secondary)
+                        Button("Abrir o app Fotos") { openPhotosApp() }
+                    }
+                } else {
+                    List {
+                        ForEach(store.sessions) { session in
+                            sessionRow(session)
+                        }
+                    }
+                    .listStyle(.insetGrouped)
+                }
+            }
+            .navigationTitle("Gravações")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { Button("Fechar") { dismiss() } }
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button { openPhotosApp() } label: { Image(systemName: "photo.on.rectangle") }
+                    if !store.sessions.isEmpty {
+                        Button(role: .destructive) { confirmDeleteAll = true } label: { Image(systemName: "trash") }
+                    }
+                }
+            }
+            .confirmationDialog("Apagar todas as gravações guardadas no app? (O que já está na galeria de fotos continua lá.)",
+                                isPresented: $confirmDeleteAll, titleVisibility: .visible) {
+                Button("Apagar tudo", role: .destructive) {
+                    store.deleteAll()
+                    onChange()
+                }
+            }
+            .sheet(item: Binding(get: { viewing.map { IdentifiedURL(url: $0) } },
+                                 set: { viewing = $0?.url })) { item in
+                MediaViewer(url: item.url)
+            }
+        }
+        .onAppear { store.reload() }
+        .tint(Color.dcAmber)
+    }
+
+    private func sessionRow(_ session: RecordingSession) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(session.date, format: .dateTime.day().month().hour().minute())
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                Text("\(session.isPhoto ? "Foto" : "Vídeo") · \(ByteCountFormatter.string(fromByteCount: Int64(session.totalBytes), countStyle: .file))")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            HStack(alignment: .bottom, spacing: 10) {
+                ForEach(session.files, id: \.self) { url in
+                    let vertical = url.lastPathComponent.contains("vertical")
+                    Button {
+                        viewing = url
+                    } label: {
+                        ThumbnailView(url: url)
+                            .frame(width: vertical ? 72 : 128, height: vertical ? 128 : 72)
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                            .overlay(alignment: .bottomLeading) {
+                                Text(vertical ? "9:16" : "16:9")
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundStyle(.black)
+                                    .padding(.horizontal, 4)
+                                    .background(vertical ? Color.dcAmber : Color.dcCyan, in: RoundedRectangle(cornerRadius: 3))
+                                    .padding(4)
+                            }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            HStack {
+                ShareLink(items: session.files) {
+                    Label("Salvar / enviar", systemImage: "square.and.arrow.up")
+                        .font(.subheadline.weight(.semibold))
+                }
+                .buttonStyle(.bordered)
+                Spacer()
+                Button(role: .destructive) {
+                    store.delete(session)
+                    onChange()
+                } label: {
+                    Label("Apagar", systemImage: "trash").font(.subheadline)
+                }
+                .buttonStyle(.bordered)
+            }
+        }
+        .padding(.vertical, 6)
+    }
+}
+
+struct IdentifiedURL: Identifiable {
+    let url: URL
+    var id: URL { url }
+}
+
+// MARK: - Revisão logo depois de gravar
+
+struct ReviewView: View {
+    let data: ReviewData
+    let onOpenGallery: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var viewing: URL?
+
+    var body: some View {
+        VStack(spacing: 16) {
+            Text(data.items.count > 1 ? (data.items[0].isVideo ? "2 vídeos prontos" : "2 fotos prontas")
+                                      : (data.items.first?.isVideo == true ? "Vídeo pronto" : "Foto pronta"))
+                .font(.title3.weight(.bold))
+                .padding(.top, 22)
+
+            HStack(alignment: .bottom, spacing: 12) {
+                ForEach(data.items) { item in
+                    let vertical = item.format == "9:16"
+                    VStack(spacing: 6) {
+                        Button {
+                            viewing = item.url
+                        } label: {
+                            ThumbnailView(url: item.url, maxSide: 400)
+                                .frame(width: vertical ? 120 : 190, height: vertical ? 213 : 107)
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                                .overlay(alignment: .center) {
+                                    if item.isVideo {
+                                        Image(systemName: "play.circle.fill")
+                                            .font(.system(size: 34))
+                                            .foregroundStyle(.white.opacity(0.85))
+                                    }
+                                }
+                        }
+                        .buttonStyle(.plain)
+                        FileInfoText(item: item)
+                    }
+                }
+            }
+
+            Label(data.message, systemImage: data.savedToPhotos ? "checkmark.circle.fill" : "info.circle")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(data.savedToPhotos ? Color.dcGreen : Color.secondary)
+
+            HStack(spacing: 10) {
+                ShareLink(items: data.items.map(\.url)) {
+                    Label("Enviar", systemImage: "square.and.arrow.up")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                Button {
+                    if data.savedToPhotos { openPhotosApp() } else { dismiss(); onOpenGallery() }
+                } label: {
+                    Label(data.savedToPhotos ? "Fotos" : "Gravações", systemImage: "photo.on.rectangle")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+            }
+            Button {
+                dismiss()
+            } label: {
+                Text("Fechar").font(.headline).frame(maxWidth: .infinity).frame(height: 44)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(Color.dcAmber)
+            .foregroundStyle(.black)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 20)
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .sheet(item: Binding(get: { viewing.map { IdentifiedURL(url: $0) } },
+                             set: { viewing = $0?.url })) { item in
+            MediaViewer(url: item.url)
+        }
+    }
+}
+
+/// Mostra o tamanho real do arquivo (ex.: 9:16 · 1080×1920 · 24 MB).
+struct FileInfoText: View {
+    let item: ReviewItem
+    @State private var text = ""
+
+    var body: some View {
+        Text(text.isEmpty ? item.format : text)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .task(id: item.url) {
+                let url = item.url, isVideo = item.isVideo, format = item.format
+                text = await Task.detached(priority: .utility) {
+                    FileInfoText.describe(url: url, isVideo: isVideo, format: format)
+                }.value
+            }
+    }
+
+    static func describe(url: URL, isVideo: Bool, format: String) -> String {
+        let bytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+        let size = ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+        var dims = ""
+        if isVideo {
+            let asset = AVURLAsset(url: url)
+            if let track = asset.tracks(withMediaType: .video).first {
+                let r = CGRect(origin: .zero, size: track.naturalSize).applying(track.preferredTransform)
+                dims = "\(Int(abs(r.width)))×\(Int(abs(r.height)))"
+            }
+        } else if let image = UIImage(contentsOfFile: url.path) {
+            dims = "\(Int(image.size.width * image.scale))×\(Int(image.size.height * image.scale))"
+        }
+        return [format, dims, size].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+}
