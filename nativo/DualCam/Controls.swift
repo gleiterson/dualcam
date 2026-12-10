@@ -115,6 +115,7 @@ struct ZoomPills: View {
 
 struct ModePicker: View {
     let mode: CaptureMode
+    var locked: Set<CaptureMode> = []
     let onSelect: (CaptureMode) -> Void
 
     var body: some View {
@@ -125,11 +126,16 @@ struct ModePicker: View {
                 Button {
                     onSelect(m)
                 } label: {
-                    Text(m.rawValue)
-                        .font(.system(size: 13, weight: .semibold))
-                        .tracking(0.6)
-                        .foregroundStyle(m == mode ? Color.dcAmber : Color.white.opacity(0.75))
-                        .frame(maxWidth: .infinity, minHeight: 44)
+                    HStack(spacing: 4) {
+                        if locked.contains(m) {
+                            Image(systemName: "lock.fill").font(.system(size: 9, weight: .bold))
+                        }
+                        Text(m.rawValue)
+                            .font(.system(size: 13, weight: .semibold))
+                            .tracking(0.6)
+                    }
+                    .foregroundStyle(m == mode ? Color.dcAmber : Color.white.opacity(locked.contains(m) ? 0.45 : 0.75))
+                    .frame(maxWidth: .infinity, minHeight: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

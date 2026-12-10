@@ -215,12 +215,12 @@ final class CameraEngine: NSObject, ObservableObject {
         pan = CGFloat(settings.lastPan)
         setAnalysis(zebra: settings.zebra, histogram: settings.histogram)
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
-        log("DualCam \(version) • \(UIDevice.current.model) • iOS \(UIDevice.current.systemVersion)")
+        log("FlowTake \(version) • \(UIDevice.current.model) • iOS \(UIDevice.current.systemVersion)")
         let videoOK = await AVCaptureDevice.requestAccess(for: .video)
         let audioOK = await AVCaptureDevice.requestAccess(for: .audio)
         log("Permissões: câmera=\(videoOK) microfone=\(audioOK)")
         guard videoOK else {
-            statusMessage = "Sem permissão de câmera. Libere em Ajustes > DualCam."
+            statusMessage = "Sem permissão de câmera. Libere em Ajustes > FlowTake."
             return
         }
         if !audioOK { log("Sem permissão de microfone: gravando sem som") }
@@ -881,7 +881,7 @@ final class CameraEngine: NSObject, ObservableObject {
             var items: [ReviewItem] = []
             for (format, suffix, cg) in images {
                 guard let data = UIImage(cgImage: cg).jpegData(compressionQuality: 0.92) else { continue }
-                let url = RecordingFiles.folder.appendingPathComponent("DualCam_\(stamp)_\(suffix).jpg")
+                let url = RecordingFiles.folder.appendingPathComponent("FlowTake_\(stamp)_\(suffix).jpg")
                 do {
                     try data.write(to: url)
                     items.append(ReviewItem(url: url, isVideo: false, format: format))
@@ -941,7 +941,7 @@ final class CameraEngine: NSObject, ObservableObject {
                 : nil
             let transform = CGAffineTransform(rotationAngle: plan.angle)
             func fileName(vertical: Bool) -> URL {
-                folder.appendingPathComponent("DualCam_\(stamp)_\(vertical ? "vertical_9x16" : "horizontal_16x9").mp4")
+                folder.appendingPathComponent("FlowTake_\(stamp)_\(vertical ? "vertical_9x16" : "horizontal_16x9").mp4")
             }
             do {
                 if plan.recordFrame {
@@ -1056,8 +1056,8 @@ final class CameraEngine: NSObject, ObservableObject {
         }
     }
 
-    /// Salva no álbum DualCam do app Fotos e mostra a revisão (se ligada nos Ajustes).
-    /// Sem acesso ao Fotos, os arquivos ficam no app (Arquivos › DualCam).
+    /// Salva no álbum FlowTake do app Fotos e mostra a revisão (se ligada nos Ajustes).
+    /// Sem acesso ao Fotos, os arquivos ficam no app (Arquivos › FlowTake).
     private func finish(items: [ReviewItem], settings: CaptureSettings, date: Date) {
         guard !items.isEmpty else {
             DispatchQueue.main.async { self.flash("Falha ao gravar (veja os logs)") }
@@ -1073,14 +1073,14 @@ final class CameraEngine: NSObject, ObservableObject {
                 do {
                     try await PhotoLibrary.save(items, date: date)
                     saved = true
-                    log("Salvo no álbum DualCam: \(items.map { $0.url.lastPathComponent }.joined(separator: ", "))")
+                    log("Salvo no álbum FlowTake: \(items.map { $0.url.lastPathComponent }.joined(separator: ", "))")
                 } catch {
                     log("ERRO ao salvar no Fotos: \(error.localizedDescription)")
                 }
             } else {
                 log("Sem acesso ao Fotos: arquivos ficam no app")
             }
-            let message = saved ? "\(what) no álbum DualCam" : "\(what) guardado(s) no app (Arquivos › DualCam)"
+            let message = saved ? "\(what) no álbum FlowTake" : "\(what) guardado(s) no app (Arquivos › FlowTake)"
             await MainActor.run {
                 if let thumb { self.lastThumbnail = thumb }
                 if settings.showReview {

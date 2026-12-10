@@ -3,9 +3,11 @@ import UIKit
 import AVFoundation
 import Combine
 
-/// Álbum "DualCam" no app Fotos: onde as gravações ficam e de onde a galeria do app lê.
+/// Álbum "FlowTake" no app Fotos: onde as gravações ficam e de onde a galeria do app lê.
 enum PhotoLibrary {
-    static let albumName = "DualCam"
+    static let albumName = "FlowTake"
+    /// Nome antigo (versões de teste): o álbum é renomeado na primeira vez.
+    static let legacyAlbumName = "DualCam"
 
     static var canRead: Bool {
         let s = PHPhotoLibrary.authorizationStatus(for: .readWrite)
@@ -20,6 +22,12 @@ enum PhotoLibrary {
     /// Encontra (ou cria) o álbum DualCam.
     static func album() async throws -> PHAssetCollection {
         if let existing = findAlbum() { return existing }
+        if let old = findAlbum(named: legacyAlbumName) {
+            try? await PHPhotoLibrary.shared().performChanges {
+                PHAssetCollectionChangeRequest(for: old)?.title = albumName
+            }
+            return old
+        }
         let box = IDBox()
         try await PHPhotoLibrary.shared().performChanges {
             let request = PHAssetCollectionChangeRequest.creationRequestForAssetCollection(withTitle: albumName)
@@ -30,12 +38,12 @@ enum PhotoLibrary {
             return created
         }
         if let existing = findAlbum() { return existing }
-        throw NSError(domain: "DualCam", code: 2, userInfo: [NSLocalizedDescriptionKey: "Não consegui criar o álbum DualCam"])
+        throw NSError(domain: "FlowTake", code: 2, userInfo: [NSLocalizedDescriptionKey: "Não consegui criar o álbum FlowTake"])
     }
 
-    static func findAlbum() -> PHAssetCollection? {
+    static func findAlbum(named name: String = albumName) -> PHAssetCollection? {
         let options = PHFetchOptions()
-        options.predicate = NSPredicate(format: "title = %@", albumName)
+        options.predicate = NSPredicate(format: "title = %@", name)
         return PHAssetCollection.fetchAssetCollections(with: .album, subtype: .any, options: options).firstObject
     }
 
@@ -56,7 +64,7 @@ enum PhotoLibrary {
 
     /// Itens do álbum, do mais novo para o mais antigo.
     static func fetchAssets() -> [PHAsset] {
-        guard canRead, let collection = findAlbum() else { return [] }
+        guard canRead, let collection = findAlbum() ?? findAlbum(named: legacyAlbumName) else { return [] }
         let options = PHFetchOptions()
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
         let result = PHAsset.fetchAssets(in: collection, options: options)

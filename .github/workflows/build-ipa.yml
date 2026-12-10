@@ -1,6 +1,7 @@
 name: Gerar IPA (sem assinatura)
 
-# Compila o app nativo num Mac do GitHub e entrega um DualCam.ipa sem assinatura.
+# Compila o app nativo num Mac do GitHub e entrega um FlowTake.ipa sem assinatura.
+# Versão de teste: tudo liberado (SIDELOAD), sem tela de compra.
 # A assinatura é feita depois, no Windows, pelo Sideloadly (com Apple ID grátis).
 
 on:
@@ -42,20 +43,21 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
+            SWIFT_ACTIVE_COMPILATION_CONDITIONS="SIDELOAD" \
             build 2>&1 | tee xcodebuild.log
 
       - name: Empacotar IPA
         run: |
           mkdir -p Payload
-          cp -R build/Build/Products/Release-iphoneos/DualCam.app Payload/
-          zip -qry DualCam.ipa Payload
-          ls -lh DualCam.ipa
+          cp -R build/Build/Products/Release-iphoneos/FlowTake.app Payload/
+          zip -qry FlowTake.ipa Payload
+          ls -lh FlowTake.ipa
 
       - name: Publicar IPA
         uses: actions/upload-artifact@v4
         with:
-          name: DualCam-ipa
-          path: nativo/DualCam.ipa
+          name: FlowTake-ipa
+          path: nativo/FlowTake.ipa
           retention-days: 14
 
       - name: Publicar log de erro

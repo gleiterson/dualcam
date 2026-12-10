@@ -47,7 +47,7 @@ final class TrackWriter {
         videoInput.expectsMediaDataInRealTime = true
         videoInput.transform = transform
         guard writer.canAdd(videoInput) else {
-            throw NSError(domain: "DualCam", code: 1,
+            throw NSError(domain: "FlowTake", code: 1,
                           userInfo: [NSLocalizedDescriptionKey: "\(name): não foi possível adicionar a trilha de vídeo"])
         }
         writer.add(videoInput)

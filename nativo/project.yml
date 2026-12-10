@@ -6,8 +6,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.4.1"
-    CURRENT_PROJECT_VERSION: "5"
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "6"
 targets:
   DualCam:
     type: application
@@ -17,7 +17,10 @@ targets:
     info:
       path: DualCam/Info.plist
       properties:
-        CFBundleDisplayName: DualCam
+        CFBundleDisplayName: FlowTake
+        CFBundleDevelopmentRegion: pt-BR
+        ITSAppUsesNonExemptEncryption: false
+        LSApplicationCategoryType: public.app-category.photography
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         UILaunchScreen: {}
@@ -25,16 +28,18 @@ targets:
         UIStatusBarHidden: true
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
-        NSCameraUsageDescription: "O DualCam usa a câmera para gravar vídeos em 9:16 e 16:9 ao mesmo tempo."
-        NSMicrophoneUsageDescription: "O DualCam usa o microfone para gravar o áudio dos vídeos."
-        NSPhotoLibraryAddUsageDescription: "O DualCam salva os vídeos gravados na sua galeria."
-        NSPhotoLibraryUsageDescription: "O DualCam mostra as suas gravações do álbum DualCam."
-        NSMotionUsageDescription: "O DualCam usa o movimento do aparelho para o nível e para saber se o celular está em pé ou deitado."
+        NSCameraUsageDescription: "O FlowTake usa a câmera para gravar vídeos em 9:16 e 16:9 ao mesmo tempo."
+        NSMicrophoneUsageDescription: "O FlowTake usa o microfone para gravar o áudio dos vídeos."
+        NSPhotoLibraryAddUsageDescription: "O FlowTake salva os vídeos e fotos gravados no álbum FlowTake da sua galeria."
+        NSPhotoLibraryUsageDescription: "O FlowTake mostra as suas gravações do álbum FlowTake."
+        NSMotionUsageDescription: "O FlowTake usa o movimento do aparelho para o nível e para saber se o celular está em pé ou deitado."
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.gleiterson.dualcam
+        PRODUCT_BUNDLE_IDENTIFIER: com.gleiterson.flowtake
+        PRODUCT_NAME: FlowTake
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "1"
         INFOPLIST_FILE: DualCam/Info.plist
         SWIFT_OBJC_BRIDGING_HEADER: DualCam/DualCam-Bridging-Header.h

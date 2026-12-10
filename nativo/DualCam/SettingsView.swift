@@ -3,6 +3,9 @@ import SwiftUI
 struct SettingsView: View {
     @ObservedObject var store: SettingsStore
     @ObservedObject var engine: CameraEngine
+    @ObservedObject var purchases: Purchases
+    @State private var showPaywall = false
+    @State private var redeemCode = false
     @Environment(\.dismiss) private var dismiss
     @State private var showLogs = false
 
@@ -75,7 +78,26 @@ struct SettingsView: View {
                 } header: {
                     Text("Depois de gravar")
                 } footer: {
-                    Text("Tudo é salvo no álbum DualCam do app Fotos. Toque na miniatura (canto de baixo) para ver as gravações.")
+                    Text("Tudo é salvo no álbum FlowTake do app Fotos. Toque na miniatura (canto de baixo) para ver as gravações.")
+                }
+
+                Section {
+                    LabeledContent("Acesso", value: purchases.statusText)
+                    if !Purchases.isSideload {
+                        if purchases.access != .full {
+                            Button("Liberar tudo") { showPaywall = true }
+                        }
+                        Button("Resgatar código de convidado") { redeemCode = true }
+                        Button("Restaurar compra") { Task { await purchases.restore() } }
+                    }
+                } header: {
+                    Text("FlowTake")
+                } footer: {
+                    HStack(spacing: 14) {
+                        Link("Privacidade", destination: Purchases.privacyURL)
+                        Link("Suporte", destination: Purchases.supportURL)
+                    }
+                    .font(.footnote.weight(.semibold))
                 }
 
                 Section("Diagnóstico") {
@@ -85,7 +107,7 @@ struct SettingsView: View {
                 Section {
                     EmptyView()
                 } footer: {
-                    Text("DualCam \(appVersion) · grava 9:16 e 16:9 na mesma tomada")
+                    Text("FlowTake \(appVersion) · um take, dois formatos")
                         .frame(maxWidth: .infinity)
                 }
             }
@@ -97,6 +119,12 @@ struct SettingsView: View {
                 }
             }
             .sheet(isPresented: $showLogs) { LogView() }
+            .fullScreenCover(isPresented: $showPaywall) { PaywallView(purchases: purchases) }
+            .offerCodeRedemption(isPresented: $redeemCode) { _ in Task { await purchases.refresh() } }
+            .alert("FlowTake", isPresented: Binding(get: { purchases.message != nil && !showPaywall },
+                                                    set: { if !$0 { purchases.message = nil } })) {
+                Button("OK") {}
+            } message: { Text(purchases.message ?? "") }
         }
         .tint(Color.dcAmber)
     }

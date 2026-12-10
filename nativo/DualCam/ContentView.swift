@@ -5,6 +5,9 @@ struct ContentView: View {
     @StateObject private var engine = CameraEngine()
     @StateObject private var store = SettingsStore()
     @StateObject private var motion = MotionLevel()
+    @EnvironmentObject private var purchases: Purchases
+    @State private var showPaywall = false
+    @AppStorage("flowtake.paywallSeen") private var paywallSeen = false
 
     @State private var showSettings = false
     @State private var showGallery = false
@@ -62,6 +65,7 @@ struct ContentView: View {
             motion.start()
             engine.refreshThumbnail()
             updateMinutes()
+            if !purchases.loading { checkAccess(firstLook: true) }
         }
         .onChange(of: store.value) { _, newValue in
             engine.apply(newValue)
@@ -82,7 +86,18 @@ struct ContentView: View {
             }
         }
         .sheet(isPresented: $showSettings) {
-            SettingsView(store: store, engine: engine)
+            SettingsView(store: store, engine: engine, purchases: purchases)
+        }
+        .fullScreenCover(isPresented: $showPaywall) {
+            PaywallView(purchases: purchases)
+        }
+        // Primeira vez (ou teste acabou): mostra a tela de acesso uma vez.
+        .onChange(of: purchases.loading) { _, loading in
+            if !loading { checkAccess(firstLook: true) }
+        }
+        .onChange(of: purchases.access) { old, new in
+            checkAccess(firstLook: false)
+            if case .trial = old, new == .trialEnded { showPaywall = true }
         }
         .sheet(isPresented: $showGallery) {
             GalleryView { engine.refreshThumbnail() }
@@ -91,6 +106,17 @@ struct ContentView: View {
             ReviewView(data: data) {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { showGallery = true }
             }
+        }
+    }
+
+    // MARK: Acesso
+
+    /// Sem teste/compra só o 9:16 grava. Na primeira abertura mostra a tela de acesso.
+    private func checkAccess(firstLook: Bool) {
+        if !purchases.allows(settings.mode) { store.value.mode = .vertical }
+        if firstLook, !paywallSeen, !purchases.hasEverything, !Purchases.isSideload {
+            paywallSeen = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { showPaywall = true }
         }
     }
 
@@ -339,8 +365,12 @@ struct ContentView: View {
                         .followsDevice(iconOrientation)
                 }
                 if !engine.isRecording {
-                    ModePicker(mode: settings.mode) { m in
-                        store.value.mode = m
+                    ModePicker(mode: settings.mode, locked: purchases.lockedModes) { m in
+                        if purchases.allows(m) {
+                            store.value.mode = m
+                        } else {
+                            showPaywall = true
+                        }
                     }
                 }
             }
@@ -378,7 +408,7 @@ struct ContentView: View {
             .followsDevice(iconOrientation)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Álbum DualCam")
+        .accessibilityLabel("Álbum FlowTake")
     }
 
     private var idleBottomBar: some View {

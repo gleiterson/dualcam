@@ -71,7 +71,7 @@ struct MediaViewer: View {
     }
 }
 
-// MARK: - Galeria do app (álbum DualCam do Fotos)
+// MARK: - Galeria do app (álbum FlowTake do Fotos)
 
 /// Miniatura de um item do Fotos.
 struct AssetThumbnail: View {
@@ -176,7 +176,7 @@ struct GalleryView: View {
                 } else if store.takes.isEmpty {
                     VStack(spacing: 12) {
                         Image(systemName: "film.stack").font(.system(size: 40)).foregroundStyle(.secondary)
-                        Text("Nenhuma gravação no álbum DualCam ainda.").foregroundStyle(.secondary)
+                        Text("Nenhuma gravação no álbum FlowTake ainda.").foregroundStyle(.secondary)
                     }
                 } else {
                     List {
@@ -187,7 +187,7 @@ struct GalleryView: View {
                     .listStyle(.insetGrouped)
                 }
             }
-            .navigationTitle("Álbum DualCam")
+            .navigationTitle("Álbum FlowTake")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { Button("Fechar") { dismiss() } }
