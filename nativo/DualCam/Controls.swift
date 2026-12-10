@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 extension Color {
     static let dcAmber = Color(red: 1.0, green: 0.69, blue: 0.125)
@@ -257,4 +258,40 @@ struct Toast: View {
 func timeText(_ t: TimeInterval) -> String {
     let s = Int(t)
     return String(format: "%02d:%02d", s / 60, s % 60)
+}
+
+// MARK: - Escolha em barra (substitui o segmentado do sistema nos Ajustes)
+
+/// Barra de opções feita em SwiftUI. O segmentado do sistema, dentro de uma lista que muda de
+/// altura no mesmo toque (textos de ajuda), às vezes "devolvia" a escolha anterior.
+struct ChoiceBar<Value: Hashable>: View {
+    let options: [Value]
+    @Binding var selection: Value
+    let title: (Value) -> String
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options, id: \.self) { option in
+                let on = option == selection
+                Text(title(option))
+                    .font(.system(size: 14, weight: on ? .semibold : .regular))
+                    .foregroundStyle(on ? Color.primary : Color.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 30)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(on ? Color(.systemBackground) : Color.clear)
+                            .shadow(color: .black.opacity(on ? 0.15 : 0), radius: 2, y: 1)
+                    )
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        guard option != selection else { return }
+                        UISelectionFeedbackGenerator().selectionChanged()
+                        selection = option
+                    }
+                    .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+            }
+        }
+        .padding(2)
+        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color(.tertiarySystemFill)))
+    }
 }

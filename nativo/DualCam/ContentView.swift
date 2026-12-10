@@ -143,9 +143,6 @@ struct ContentView: View {
         }
     }
 
-    private var showMini: Bool {
-        engine.isRecording || (settings.liveMini && settings.mode == .dual && !showPro)
-    }
 
     /// Pede avaliação depois de um take salvo, sem atrapalhar a revisão nem uma gravação.
     private func askReviewIfReady() {
@@ -230,12 +227,6 @@ struct ContentView: View {
                     .padding(.bottom, 150)
             }
 
-            if showMini {
-                LiveMini(feed: engine.mini,
-                         landscape: cropOrientation.isLandscape,
-                         mirrored: engine.position == .front,
-                         area: CGSize(width: width, height: height))
-            }
         }
         .frame(width: width, height: height)
         .clipShape(RoundedRectangle(cornerRadius: ViewfinderOverlay.cornerRadius, style: .continuous))

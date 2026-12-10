@@ -15,27 +15,16 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section {
-                    Picker("Resolução", selection: $store.value.resolution) {
-                        ForEach(OutputResolution.allCases) { Text($0.rawValue).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
+                    ChoiceBar(options: OutputResolution.allCases, selection: $store.value.resolution) { $0.rawValue }
 
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Quadros por segundo")
-                        Picker("Quadros por segundo", selection: $store.value.fps) {
-                            ForEach([24, 25, 30, 50, 60], id: \.self) { Text("\($0)").tag($0) }
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
+                        ChoiceBar(options: [24, 25, 30, 50, 60], selection: $store.value.fps) { "\($0)" }
                     }
 
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Qualidade")
-                        Picker("Qualidade", selection: $store.value.quality) {
-                            ForEach(QualityChoice.allCases) { Text($0.rawValue).tag($0) }
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
+                        ChoiceBar(options: QualityChoice.allCases, selection: $store.value.quality) { $0.rawValue }
                         Text(storageNote)
                             .font(.footnote)
                             .foregroundStyle(.secondary)
@@ -72,12 +61,9 @@ struct SettingsView: View {
                     Toggle("Nível", isOn: $store.value.level)
                     Toggle("Zebra (áreas estouradas)", isOn: $store.value.zebra)
                     Toggle("Histograma", isOn: $store.value.histogram)
-                    Toggle("Miniatura do outro formato no Dual", isOn: $store.value.liveMini)
-                    Toggle("Etiquetas 9:16 e 16:9 nas molduras", isOn: $store.value.formatLabels)
+                    Toggle("Etiquetas nas molduras", isOn: $store.value.formatLabels)
                 } header: {
                     Text("Ajudas no visor")
-                } footer: {
-                    Text("A miniatura mostra ao vivo o 16:9 (ou o 9:16, com o celular deitado) enquanto você enquadra no modo Dual.")
                 }
 
                 Section {

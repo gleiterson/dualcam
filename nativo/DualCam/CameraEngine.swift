@@ -282,7 +282,9 @@ final class CameraEngine: NSObject, ObservableObject {
     private var miniPaused = false
 
     private func setMini(_ s: CaptureSettings) {
-        miniSetting = s.liveMini && s.mode == .dual
+        // Miniatura desligada nas câmeras do mesmo lado (a estabilização a atrasa).
+        // Volta no modo frente + trás.
+        miniSetting = false
         updateMini()
     }
 
@@ -1218,7 +1220,6 @@ final class CameraEngine: NSObject, ObservableObject {
         let currentPan = panValue
         let zebra = wantZebra
         let histo = wantHistogram
-        let mini = wantMini
         let photo = photoRequest
         photoRequest = nil
         lock.unlock()
@@ -1247,9 +1248,6 @@ final class CameraEngine: NSObject, ObservableObject {
             analyze(image, zebra: zebra, histogram: histo)
         }
 
-        if !recordingActive && mini {
-            makeMiniPreview(image, crop: layout.bandRect(pan: currentPan))
-        }
 
         guard recordingActive, let plan else { return }
         let writers = [writerFrame, writerBand].compactMap { $0 }
@@ -1275,7 +1273,6 @@ final class CameraEngine: NSObject, ObservableObject {
         if let f = writerFrame { render(image, crop: layout.frameRect(), into: f, at: pts, mirror: plan.mirror) }
         let band = layout.bandRect(pan: currentPan)
         if let b = writerBand { render(image, crop: band, into: b, at: pts, mirror: plan.mirror) }
-        if plan.recordFrame && plan.recordBand { makeMiniPreview(image, crop: band) }
 
         let second = Int(CMTimeGetSeconds(CMTimeSubtract(pts, startTime)))
         if second != lastLoggedSecond {
