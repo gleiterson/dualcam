@@ -48,6 +48,15 @@ struct ReviewData: Identifiable, Equatable {
     let message: String
 }
 
+/// Qual recorte vai para qual arquivo, decidido no início da gravação.
+private struct RecordingPlan {
+    let frameIsVertical: Bool       // em pé: o quadro é o 9:16; deitado: o quadro é o 16:9
+    let recordFrame: Bool
+    let recordBand: Bool
+    let angle: CGFloat              // rotação dos arquivos
+    let mirror: Bool
+}
+
 enum RecordingFiles {
     static var folder: URL {
         let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -69,7 +78,7 @@ enum RecordingFiles {
 final class CameraEngine: NSObject, ObservableObject {
 
     // Estado publicado (sempre alterado na main thread)
-    @Published var bufferSize = CGSize(width: 3840, height: 2160)
+    @Published var bufferSize = CGSize(width: 2160, height: 3840)
     @Published var isRecording = false
     @Published var isBusy = false
     @Published var elapsed: TimeInterval = 0
@@ -88,6 +97,7 @@ final class CameraEngine: NSObject, ObservableObject {
     @Published var review: ReviewData?
     @Published var droppedFrames = 0
     @Published var configVersion = 0
+    @Published var recordingOrientation: HoldOrientation = .portrait
     @Published var pan: CGFloat = 0.5 {
         didSet {
             lock.lock(); panValue = pan; lock.unlock()
@@ -110,6 +120,8 @@ final class CameraEngine: NSObject, ObservableObject {
     private var uiSettings = CaptureSettings()     // cópia da main
     private var isStarted = false
     private var zoomBase: CGFloat = 1
+    private var currentStopLabel = "1"            // só no sessionQueue
+    weak var previewLayer: AVCaptureVideoPreviewLayer?
 
     private let ciContext = CIContext(options: [.cacheIntermediates: false])
     private let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
@@ -119,11 +131,12 @@ final class CameraEngine: NSObject, ObservableObject {
     private var panValue: CGFloat = 0.5
     private var wantZebra = false
     private var wantHistogram = false
-    private var photoRequest: (vertical: Bool, horizontal: Bool)?
+    private var photoRequest: (mode: CaptureMode, orientation: HoldOrientation)?
 
     // Gravação (somente no dataQueue)
-    private var writerV: TrackWriter?
-    private var writerH: TrackWriter?
+    private var writerFrame: TrackWriter?
+    private var writerBand: TrackWriter?
+    private var plan: RecordingPlan?
     private var recordingActive = false
     private var writingStarted = false
     private var startTime: CMTime = .invalid
@@ -140,9 +153,10 @@ final class CameraEngine: NSObject, ObservableObject {
     @MainActor
     func start(settings: CaptureSettings) async {
         uiSettings = settings
-        pan = settings.bandStart.pan
+        pan = CGFloat(settings.lastPan)
         setAnalysis(zebra: settings.zebra, histogram: settings.histogram)
-        log("DualCam 0.2 • \(UIDevice.current.model) • iOS \(UIDevice.current.systemVersion)")
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+        log("DualCam \(version) • \(UIDevice.current.model) • iOS \(UIDevice.current.systemVersion)")
         let videoOK = await AVCaptureDevice.requestAccess(for: .video)
         let audioOK = await AVCaptureDevice.requestAccess(for: .audio)
         log("Permissões: câmera=\(videoOK) microfone=\(audioOK)")
@@ -171,12 +185,14 @@ final class CameraEngine: NSObject, ObservableObject {
         let old = uiSettings
         uiSettings = new
         setAnalysis(zebra: new.zebra, histogram: new.histogram)
-        if old.bandStart != new.bandStart { pan = new.bandStart.pan }
         guard isStarted else { return }
         let needsReconfig = old.sensor != new.sensor || old.fps != new.fps
             || old.stabilization != new.stabilization || old.microphone != new.microphone
+            || old.manualLens != new.manualLens
+        if old.manualLens != new.manualLens { zoomLabel = "1" }
         sessionQueue.async {
             self.config = new
+            if old.manualLens != new.manualLens { self.currentStopLabel = "1"; self.device = nil }
             if needsReconfig { self.reconfigure() }
         }
     }
@@ -208,9 +224,17 @@ final class CameraEngine: NSObject, ObservableObject {
     }
 
     private func findCamera(_ position: AVCaptureDevice.Position) -> AVCaptureDevice? {
-        let types: [AVCaptureDevice.DeviceType] = position == .back
-            ? [.builtInTripleCamera, .builtInDualWideCamera, .builtInWideAngleCamera]
-            : [.builtInTrueDepthCamera, .builtInWideAngleCamera]
+        let types: [AVCaptureDevice.DeviceType]
+        if position == .front {
+            types = [.builtInTrueDepthCamera, .builtInWideAngleCamera]
+        } else if config.manualLens {
+            // Lente física: libera ISO, obturador e foco manual (a câmera "combinada" não deixa).
+            types = currentStopLabel == ".5"
+                ? [.builtInUltraWideCamera, .builtInWideAngleCamera]
+                : [.builtInWideAngleCamera]
+        } else {
+            types = [.builtInTripleCamera, .builtInDualWideCamera, .builtInWideAngleCamera]
+        }
         let found = AVCaptureDevice.DiscoverySession(deviceTypes: types, mediaType: .video, position: position).devices
         for type in types {
             if let d = found.first(where: { $0.deviceType == type }) { return d }
@@ -225,6 +249,7 @@ final class CameraEngine: NSObject, ObservableObject {
 
         // Câmera
         if device == nil || device?.position != wantedPosition {
+            device = nil
             if let old = videoInput { session.removeInput(old); videoInput = nil }
             if let camera = findCamera(wantedPosition),
                let input = try? AVCaptureDeviceInput(device: camera),
@@ -255,10 +280,12 @@ final class CameraEngine: NSObject, ObservableObject {
             log("Microfone desligado nos ajustes")
         }
 
-        applyFormat()
-        applyStabilization()
+        for (name, step) in [("formato", self.applyFormat), ("estabilização", self.applyStabilization),
+                             ("orientação", self.applyOutputOrientation)] as [(String, () -> Void)] {
+            if let problem = ObjCCatch.run(step) { log("Aviso (\(name)): \(problem)") }
+        }
         session.commitConfiguration()
-        refreshCaps()
+        if let problem = ObjCCatch.run(self.refreshCaps) { log("Aviso (controles): \(problem)") }
         DispatchQueue.main.async { self.configVersion += 1 }
     }
 
@@ -320,7 +347,8 @@ final class CameraEngine: NSObject, ObservableObject {
             // Zoom inicial: 1x (na câmera virtual, a lente principal)
             let switchOvers = camera.virtualDeviceSwitchOverVideoZoomFactors.map { CGFloat(truncating: $0) }
             zoomBase = switchOvers.first ?? 1
-            camera.videoZoomFactor = min(max(zoomBase, camera.minAvailableVideoZoomFactor), camera.maxAvailableVideoZoomFactor)
+            let startZoom: CGFloat = (config.manualLens && currentStopLabel == "2") ? 2 : zoomBase
+            camera.videoZoomFactor = min(max(startZoom, camera.minAvailableVideoZoomFactor), camera.maxAvailableVideoZoomFactor)
             camera.unlockForConfiguration()
         } catch {
             log("ERRO ao configurar formato: \(error.localizedDescription)")
@@ -328,12 +356,14 @@ final class CameraEngine: NSObject, ObservableObject {
         }
 
         let d = dims(format)
-        let size = CGSize(width: CGFloat(d.width), height: CGFloat(d.height))
+        // O quadro chega em pé: largura e altura trocadas em relação ao sensor.
+        let size = CGSize(width: CGFloat(min(d.width, d.height)), height: CGFloat(max(d.width, d.height)))
         let layout = CropLayout(bufferSize: size)
-        log("Formato: \(d.width)x\(d.height) @\(fps)fps • 9:16 usa \(layout.verticalSourceText) • 16:9 usa \(layout.horizontalSourceText)")
+        log("Formato: \(d.width)x\(d.height) @\(fps)fps • quadro \(layout.frameSourceText) • faixa \(layout.bandSourceText)")
+        let label = currentStopLabel
         DispatchQueue.main.async {
             self.bufferSize = size
-            self.zoomLabel = "1"
+            self.zoomLabel = label
         }
     }
 
@@ -349,6 +379,16 @@ final class CameraEngine: NSObject, ObservableObject {
         }
         connection.preferredVideoStabilizationMode = mode
         log("Estabilização: \(config.stabilization.rawValue)")
+    }
+
+    /// Quadros sempre em pé e sem espelho; a rotação final de cada arquivo vai nos metadados.
+    private func applyOutputOrientation() {
+        guard let connection = videoOutput.connection(with: .video) else { return }
+        if connection.isVideoRotationAngleSupported(90) { connection.videoRotationAngle = 90 }
+        if connection.isVideoMirroringSupported {
+            connection.automaticallyAdjustsVideoMirroring = false
+            connection.isVideoMirrored = false
+        }
     }
 
     private func logFormats(of camera: AVCaptureDevice) {
@@ -382,16 +422,27 @@ final class CameraEngine: NSObject, ObservableObject {
         c.supportsLock = camera.isExposureModeSupported(.locked) || camera.isFocusModeSupported(.locked)
         c.hasTorch = camera.hasTorch && camera.isTorchModeSupported(.on)
 
-        // Zoom: na câmera virtual, fator 1 = ultra-angular (.5x) e o primeiro "switch over" = lente principal (1x)
+        // Zoom: na câmera virtual, fator 1 = ultra-angular (.5x) e o primeiro "switch over" = lente principal (1x).
+        // Na frontal não há lentes para escolher: sem botões de zoom.
         var stops: [ZoomStop] = []
-        let base = zoomBase
-        let maxZ = camera.maxAvailableVideoZoomFactor
-        let minZ = camera.minAvailableVideoZoomFactor
-        let wanted: [(String, CGFloat)] = [(".5", 0.5), ("1", 1), ("2", 2), ("3", 3)]
-        for (label, mult) in wanted {
-            let factor = base * mult
-            if factor >= minZ - 0.01 && factor <= maxZ + 0.01 && stops.count < 3 {
-                stops.append(ZoomStop(label: label, factor: factor))
+        if camera.position == .back {
+            if config.manualLens {
+                if AVCaptureDevice.default(.builtInUltraWideCamera, for: .video, position: .back) != nil {
+                    stops.append(ZoomStop(label: ".5", factor: 1))
+                }
+                stops.append(ZoomStop(label: "1", factor: 1))
+                stops.append(ZoomStop(label: "2", factor: 2))
+            } else {
+                let base = zoomBase
+                let maxZ = camera.maxAvailableVideoZoomFactor
+                let minZ = camera.minAvailableVideoZoomFactor
+                let wanted: [(String, CGFloat)] = [(".5", 0.5), ("1", 1), ("2", 2), ("4", 4)]
+                for (label, mult) in wanted {
+                    let factor = base * mult
+                    if factor >= minZ - 0.01 && factor <= maxZ + 0.01 {
+                        stops.append(ZoomStop(label: label, factor: factor))
+                    }
+                }
             }
         }
         c.zoomStops = stops
@@ -400,8 +451,7 @@ final class CameraEngine: NSObject, ObservableObject {
         m.ev = camera.exposureTargetBias
         m.iso = camera.iso
         m.shutter = CMTimeGetSeconds(camera.exposureDuration)
-        let temp = camera.temperatureAndTintValues(for: camera.deviceWhiteBalanceGains).temperature
-        m.kelvin = temp.isFinite ? temp : 5600
+        m.kelvin = Self.currentKelvin(of: camera) ?? 5600
         m.lens = camera.lensPosition
         let caps = c
         let values = m
@@ -420,15 +470,29 @@ final class CameraEngine: NSObject, ObservableObject {
         let next: AVCaptureDevice.Position = position == .back ? .front : .back
         position = next
         torchOn = false
+        zoomLabel = "1"
+        lock.lock(); positionShared = next; lock.unlock()
         sessionQueue.async {
+            self.currentStopLabel = "1"
             self.positionStorage = next
             self.reconfigure()
         }
     }
 
     func setZoom(_ stop: ZoomStop) {
+        let previous = zoomLabel
         zoomLabel = stop.label
         sessionQueue.async {
+            if self.config.manualLens {
+                // Lentes físicas: .5 troca de câmera; 1 e 2 usam a principal.
+                let needsSwap = (stop.label == ".5") != (previous == ".5")
+                self.currentStopLabel = stop.label
+                if needsSwap {
+                    self.device = nil
+                    self.reconfigure()
+                    return
+                }
+            }
             self.withDevice { camera in
                 let z = min(max(stop.factor, camera.minAvailableVideoZoomFactor), camera.maxAvailableVideoZoomFactor)
                 camera.ramp(toVideoZoomFactor: z, withRate: 8)
@@ -451,17 +515,23 @@ final class CameraEngine: NSObject, ObservableObject {
         }
     }
 
-    func focus(at devicePoint: CGPoint) {
+    /// Toque no visor (coordenadas 0...1 da tela) → foco e exposição naquele ponto.
+    @MainActor
+    func focus(atDisplayPoint p: CGPoint) {
+        guard let layer = previewLayer, layer.bounds.width > 0 else { return }
+        let layerPoint = CGPoint(x: p.x * layer.bounds.width, y: p.y * layer.bounds.height)
+        let devicePoint = layer.captureDevicePointConverted(fromLayerPoint: layerPoint)
+        guard devicePoint.x.isFinite, devicePoint.y.isFinite else { return }
         manual.focusAuto = true
         manual.exposureAuto = true
         manual.aeafLocked = false
         sessionQueue.async {
             self.withDevice { camera in
-                if camera.isFocusPointOfInterestSupported {
+                if camera.isFocusPointOfInterestSupported, camera.isFocusModeSupported(.autoFocus) {
                     camera.focusPointOfInterest = devicePoint
                     camera.focusMode = .autoFocus
                 }
-                if camera.isExposurePointOfInterestSupported {
+                if camera.isExposurePointOfInterestSupported, camera.isExposureModeSupported(.autoExpose) {
                     camera.exposurePointOfInterest = devicePoint
                     camera.exposureMode = .autoExpose
                 }
@@ -531,11 +601,11 @@ final class CameraEngine: NSObject, ObservableObject {
             self.withDevice { camera in
                 guard camera.isWhiteBalanceModeSupported(.locked) else { return }
                 let values = AVCaptureDevice.WhiteBalanceTemperatureAndTintValues(temperature: kelvin, tint: 0)
-                var g = camera.deviceWhiteBalanceGains(for: values)
-                let maxG = camera.maxWhiteBalanceGain
-                g.redGain = min(max(g.redGain, 1), maxG)
-                g.greenGain = min(max(g.greenGain, 1), maxG)
-                g.blueGain = min(max(g.blueGain, 1), maxG)
+                let raw = camera.deviceWhiteBalanceGains(for: values)
+                guard let g = Self.safeGains(raw, max: camera.maxWhiteBalanceGain) else {
+                    log("WB \(Int(kelvin))K: ganhos inválidos (\(raw.redGain), \(raw.greenGain), \(raw.blueGain)) — ignorado")
+                    return
+                }
                 camera.setWhiteBalanceModeLocked(with: g, completionHandler: nil)
             }
         }
@@ -589,42 +659,82 @@ final class CameraEngine: NSObject, ObservableObject {
         flash(lockIt ? "Exposição e foco travados" : "Exposição e foco automáticos")
     }
 
+    /// Ajusta a câmera com segurança: se o iOS recusar (exceção), registra no log em vez de fechar o app.
     private func withDevice(_ body: (AVCaptureDevice) -> Void) {
         guard let camera = device else { return }
         do {
             try camera.lockForConfiguration()
-            body(camera)
+            if let problem = ObjCCatch.run({ body(camera) }) {
+                log("Ajuste recusado pela câmera: \(problem)")
+            }
             camera.unlockForConfiguration()
         } catch {
             log("ERRO ao ajustar a câmera: \(error.localizedDescription)")
         }
     }
 
-    // MARK: Foto dupla
-
-    func takePhoto(mode: CaptureMode) {
-        let v = mode != .horizontal
-        let h = mode != .vertical
-        lock.lock(); snapshotStorage = uiSettings; photoRequest = (v, h); lock.unlock()
+    /// Ganhos de balanço de branco válidos (números finitos entre 1 e o máximo), ou nil.
+    static func safeGains(_ g: AVCaptureDevice.WhiteBalanceGains, max maxGain: Float) -> AVCaptureDevice.WhiteBalanceGains? {
+        guard g.redGain.isFinite, g.greenGain.isFinite, g.blueGain.isFinite, maxGain.isFinite, maxGain >= 1 else { return nil }
+        var out = g
+        out.redGain = Swift.min(Swift.max(g.redGain, 1), maxGain)
+        out.greenGain = Swift.min(Swift.max(g.greenGain, 1), maxGain)
+        out.blueGain = Swift.min(Swift.max(g.blueGain, 1), maxGain)
+        return out
     }
 
-    private func capturePhoto(_ image: CIImage, layout: CropLayout, pan: CGFloat, request: (vertical: Bool, horizontal: Bool)) {
+    /// Temperatura atual (K) sem risco: o iOS lança exceção se os ganhos ainda não forem válidos.
+    static func currentKelvin(of camera: AVCaptureDevice) -> Float? {
+        let gains = camera.deviceWhiteBalanceGains
+        guard let g = safeGains(gains, max: camera.maxWhiteBalanceGain),
+              g.redGain == gains.redGain, g.greenGain == gains.greenGain, g.blueGain == gains.blueGain else { return nil }
+        var temp: Float?
+        let problem = ObjCCatch.run {
+            temp = camera.temperatureAndTintValues(for: g).temperature
+        }
+        if let problem { log("Temperatura indisponível: \(problem)") }
+        guard let t = temp, t.isFinite, t > 1000, t < 20000 else { return nil }
+        return t
+    }
+
+    // MARK: Foto dupla
+
+    func takePhoto(mode: CaptureMode, orientation: HoldOrientation) {
+        lock.lock(); snapshotStorage = uiSettings; photoRequest = (mode, orientation); lock.unlock()
+    }
+
+    private func capturePhoto(_ image: CIImage, layout: CropLayout, pan: CGFloat,
+                              request: (mode: CaptureMode, orientation: HoldOrientation)) {
         let stamp = RecordingFiles.stamp()
+        let settings = uiSettingsSnapshot()
+        let front = positionSnapshot == .front
+        let landscape = request.orientation.isLandscape
+        let wantsVertical = request.mode != .horizontal
+        let wantsHorizontal = request.mode != .vertical
+        let angle = request.orientation.fileAngle(front: front)
+        let mirror = front && settings.mirrorFront
+
+        // quadro = 9:16 em pé / 16:9 deitado; faixa = o contrário
         var crops: [(String, String, CGRect)] = []
-        if request.vertical { crops.append(("9:16", "vertical_9x16", layout.verticalRect())) }
-        if request.horizontal { crops.append(("16:9", "horizontal_16x9", layout.horizontalRect(pan: pan))) }
+        let frameFormat = landscape ? "16:9" : "9:16"
+        let bandFormat = landscape ? "9:16" : "16:9"
+        let wantFrame = landscape ? wantsHorizontal : wantsVertical
+        let wantBand = landscape ? wantsVertical : wantsHorizontal
+        if wantFrame { crops.append((frameFormat, frameFormat == "9:16" ? "vertical_9x16" : "horizontal_16x9", layout.frameRect())) }
+        if wantBand { crops.append((bandFormat, bandFormat == "9:16" ? "vertical_9x16" : "horizontal_16x9", layout.bandRect(pan: pan))) }
 
         var images: [(String, String, CGImage)] = []
         for (format, suffix, r) in crops {
             let ciRect = CGRect(x: r.minX, y: image.extent.height - r.maxY, width: r.width, height: r.height)
-            let oriented = image.cropped(to: ciRect).oriented(.right)
-            if let cg = ciContext.createCGImage(oriented, from: oriented.extent) {
+            var piece = image.cropped(to: ciRect)
+            if mirror { piece = piece.oriented(.upMirrored) }
+            piece = piece.oriented(CGImagePropertyOrientation(clockwise: angle))
+            if let cg = ciContext.createCGImage(piece, from: piece.extent) {
                 images.append((format, suffix, cg))
             }
         }
-        DispatchQueue.main.async { self.flashScreenFeedback() }
+        DispatchQueue.main.async { self.haptic(.medium) }
 
-        let settings = uiSettingsSnapshot()
         saveQueue.async {
             var items: [ReviewItem] = []
             for (format, suffix, cg) in images {
@@ -638,13 +748,13 @@ final class CameraEngine: NSObject, ObservableObject {
                     log("ERRO ao salvar foto: \(error.localizedDescription)")
                 }
             }
-            self.finish(items: items, settings: settings, wasRecording: false)
+            self.finish(items: items, settings: settings, date: Date())
         }
     }
 
     @MainActor
-    private func flashScreenFeedback() {
-        let generator = UIImpactFeedbackGenerator(style: .medium)
+    func haptic(_ style: UIImpactFeedbackGenerator.FeedbackStyle) {
+        let generator = UIImpactFeedbackGenerator(style: style)
         generator.impactOccurred()
     }
 
@@ -654,14 +764,32 @@ final class CameraEngine: NSObject, ObservableObject {
     }
     private var snapshotStorage = CaptureSettings()
 
+    /// Câmera atual, lida de outras filas.
+    private var positionSnapshot: AVCaptureDevice.Position {
+        lock.lock(); defer { lock.unlock() }
+        return positionShared
+    }
+    private var positionShared: AVCaptureDevice.Position = .back
+
     // MARK: Gravação
 
     @MainActor
-    func startRecording() {
+    func startRecording(orientation: HoldOrientation) {
         guard !isRecording, !isBusy else { return }
         isBusy = true
         let s = uiSettings
-        lock.lock(); snapshotStorage = s; lock.unlock()
+        let front = position == .front
+        lock.lock(); snapshotStorage = s; positionShared = position; lock.unlock()
+        recordingOrientation = orientation
+        let layout = CropLayout(bufferSize: bufferSize)
+        let landscape = orientation.isLandscape
+        let plan = RecordingPlan(
+            frameIsVertical: !landscape,
+            recordFrame: landscape ? s.mode.recordsHorizontal : s.mode.recordsVertical,
+            recordBand: landscape ? s.mode.recordsVertical : s.mode.recordsHorizontal,
+            angle: orientation.fileAngle(front: front),
+            mirror: front && s.mirrorFront)
+        haptic(.light)
 
         dataQueue.async {
             let folder = RecordingFiles.folder
@@ -669,39 +797,47 @@ final class CameraEngine: NSObject, ObservableObject {
             let audioSettings: [String: Any]? = s.microphone
                 ? self.audioOutput.recommendedAudioSettingsForAssetWriter(writingTo: .mp4) as? [String: Any]
                 : nil
-            let rotate = CGAffineTransform(rotationAngle: .pi / 2)
+            let transform = CGAffineTransform(rotationAngle: plan.angle)
+            func fileName(vertical: Bool) -> URL {
+                folder.appendingPathComponent("DualCam_\(stamp)_\(vertical ? "vertical_9x16" : "horizontal_16x9").mp4")
+            }
             do {
-                if s.mode.recordsVertical {
-                    self.writerV = try TrackWriter(
-                        name: "9:16",
-                        url: folder.appendingPathComponent("DualCam_\(stamp)_vertical_9x16.mp4"),
-                        storedSize: CropLayout.storedSize(vertical: true, resolution: s.resolution),
-                        codec: s.codec, bitrate: s.bitrate, frameRate: s.fps,
-                        transform: rotate, audioSettings: audioSettings)
+                if plan.recordFrame {
+                    let size = layout.storedFrameSize(s.resolution)
+                    self.writerFrame = try TrackWriter(
+                        name: plan.frameIsVertical ? "9:16" : "16:9",
+                        url: fileName(vertical: plan.frameIsVertical),
+                        storedSize: size,
+                        codec: s.codec, bitrate: s.bitrate(for: size), frameRate: s.fps,
+                        transform: transform, audioSettings: audioSettings)
                 }
-                if s.mode.recordsHorizontal {
-                    self.writerH = try TrackWriter(
-                        name: "16:9",
-                        url: folder.appendingPathComponent("DualCam_\(stamp)_horizontal_16x9.mp4"),
-                        storedSize: CropLayout.storedSize(vertical: false, resolution: s.resolution),
-                        codec: s.codec, bitrate: s.bitrate, frameRate: s.fps,
-                        transform: rotate, audioSettings: audioSettings)
+                if plan.recordBand {
+                    let size = layout.storedBandSize(s.resolution)
+                    self.writerBand = try TrackWriter(
+                        name: plan.frameIsVertical ? "16:9" : "9:16",
+                        url: fileName(vertical: !plan.frameIsVertical),
+                        storedSize: size,
+                        codec: s.codec, bitrate: s.bitrate(for: size), frameRate: s.fps,
+                        transform: transform, audioSettings: audioSettings)
                 }
             } catch {
                 log("ERRO ao preparar arquivos: \(error.localizedDescription)")
-                self.writerV = nil
-                self.writerH = nil
+                self.writerFrame = nil
+                self.writerBand = nil
                 DispatchQueue.main.async {
                     self.isBusy = false
                     self.flash("Erro ao iniciar (veja os logs)")
                 }
                 return
             }
+            self.plan = plan
             self.writingStarted = false
             self.startTime = .invalid
             self.lastLoggedSecond = -1
             self.recordingActive = true
-            log("Gravação: \(s.mode.rawValue) • \(s.resolution.rawValue) \(s.fps)fps • \(s.codec.rawValue) • \(s.bitrate / 1_000_000) Mbps • áudio=\(audioSettings != nil)")
+            let sizes = [self.writerFrame, self.writerBand].compactMap { $0 }
+                .map { "\($0.name) \(Int($0.storedSize.width))x\(Int($0.storedSize.height))" }
+            log("Gravação: \(s.mode.rawValue) • celular \(orientation.name) • \(sizes.joined(separator: ", ")) • \(s.fps)fps • \(s.codec.rawValue) • áudio=\(audioSettings != nil)")
 
             DispatchQueue.main.async {
                 self.isBusy = false
@@ -725,13 +861,18 @@ final class CameraEngine: NSObject, ObservableObject {
         uiTimer?.invalidate()
         uiTimer = nil
         UIApplication.shared.isIdleTimerDisabled = false
+        haptic(.light)
         let settings = uiSettings
+        let date = recordStartDate ?? Date()
 
         dataQueue.async {
             self.recordingActive = false
-            let writers = [self.writerV, self.writerH].compactMap { $0 }
-            self.writerV = nil
-            self.writerH = nil
+            // 9:16 primeiro na revisão
+            var writers = [self.writerFrame, self.writerBand].compactMap { $0 }
+            writers.sort { $0.name == "9:16" && $1.name != "9:16" }
+            self.writerFrame = nil
+            self.writerBand = nil
+            self.plan = nil
 
             guard self.writingStarted else {
                 writers.forEach { $0.writer.cancelWriting() }
@@ -768,76 +909,90 @@ final class CameraEngine: NSObject, ObservableObject {
                     self.isRecording = false
                     self.miniPreview = nil
                 }
-                self.finish(items: items, settings: settings, wasRecording: true)
+                self.finish(items: items, settings: settings, date: date)
             }
         }
     }
 
-    /// Salva na galeria (se ligado), apaga do app (se pedido) e abre a revisão.
-    private func finish(items: [ReviewItem], settings: CaptureSettings, wasRecording: Bool) {
+    /// Salva no álbum DualCam do app Fotos e mostra a revisão (se ligada nos Ajustes).
+    /// Sem acesso ao Fotos, os arquivos ficam no app (Arquivos › DualCam).
+    private func finish(items: [ReviewItem], settings: CaptureSettings, date: Date) {
         guard !items.isEmpty else {
             DispatchQueue.main.async { self.flash("Falha ao gravar (veja os logs)") }
             return
         }
-        let present: (Bool, String) -> Void = { saved, message in
-            DispatchQueue.main.async {
-                self.review = ReviewData(items: items, savedToPhotos: saved, message: message)
-                self.refreshThumbnail()
-            }
-        }
-        guard settings.saveToPhotos else {
-            present(false, "Guardado no app (Arquivos › DualCam)")
-            return
-        }
-        PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
-            guard status == .authorized || status == .limited else {
-                log("Sem permissão para salvar na galeria")
-                present(false, "Sem acesso à galeria — guardado no app")
-                return
-            }
-            PHPhotoLibrary.shared().performChanges({
-                for item in items {
-                    let request = PHAssetCreationRequest.forAsset()
-                    request.addResource(with: item.isVideo ? .video : .photo, fileURL: item.url, options: nil)
+        let n = items.count
+        let what = items.first?.isVideo == true ? (n > 1 ? "\(n) vídeos" : "Vídeo") : (n > 1 ? "\(n) fotos" : "Foto")
+        let thumb = Thumbnails.make(for: items[0].url, maxSide: 160)
+
+        Task {
+            var saved = false
+            if await PhotoLibrary.requestAccess() {
+                do {
+                    try await PhotoLibrary.save(items, date: date)
+                    saved = true
+                    log("Salvo no álbum DualCam: \(items.map { $0.url.lastPathComponent }.joined(separator: ", "))")
+                } catch {
+                    log("ERRO ao salvar no Fotos: \(error.localizedDescription)")
                 }
-            }) { success, error in
-                if success {
-                    log("Salvo na galeria: \(items.map { $0.url.lastPathComponent }.joined(separator: ", "))")
-                    let n = items.count
-                    let what = items.first?.isVideo == true ? (n > 1 ? "\(n) vídeos" : "Vídeo") : (n > 1 ? "\(n) fotos" : "Foto")
-                    present(true, "\(what) na galeria ✓")
-                    if !settings.keepInApp {
-                        // A revisão ainda usa os arquivos: apaga depois de um tempo.
-                        DispatchQueue.global().asyncAfter(deadline: .now() + 120) {
-                            for item in items { try? FileManager.default.removeItem(at: item.url) }
-                        }
-                    }
+            } else {
+                log("Sem acesso ao Fotos: arquivos ficam no app")
+            }
+            let message = saved ? "\(what) no álbum DualCam" : "\(what) guardado(s) no app (Arquivos › DualCam)"
+            await MainActor.run {
+                if let thumb { self.lastThumbnail = thumb }
+                if settings.showReview {
+                    self.review = ReviewData(items: items, savedToPhotos: saved, message: message)
+                    if saved { self.pendingCleanup = items.map(\.url) }
                 } else {
-                    log("ERRO ao salvar na galeria: \(error?.localizedDescription ?? "?")")
-                    present(false, "Erro ao salvar na galeria — guardado no app")
+                    self.flash(saved ? "\(what) salvos ✓" : message)
+                    if saved { Self.removeFiles(items.map(\.url)) }
                 }
             }
         }
     }
 
+    /// Arquivos que a revisão ainda está usando (apagados quando ela fecha).
+    private var pendingCleanup: [URL] = []
+
+    @MainActor
+    func reviewClosed() {
+        Self.removeFiles(pendingCleanup)
+        pendingCleanup = []
+    }
+
+    private static func removeFiles(_ urls: [URL]) {
+        DispatchQueue.global(qos: .utility).async {
+            for url in urls { try? FileManager.default.removeItem(at: url) }
+        }
+    }
+
+    /// Miniatura do botão da galeria: o item mais novo do álbum DualCam.
     func refreshThumbnail() {
-        saveQueue.async {
-            let files = (try? FileManager.default.contentsOfDirectory(at: RecordingFiles.folder,
-                                                                      includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
-            let newest = files
-                .filter { ["mp4", "jpg"].contains($0.pathExtension.lowercased()) }
-                .max { a, b in
-                    let da = (try? a.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-                    let db = (try? b.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-                    return da < db
-                }
-            guard let url = newest else {
-                DispatchQueue.main.async { self.lastThumbnail = nil }
+        Task {
+            guard PhotoLibrary.canRead else { return }
+            let latest = await Task.detached(priority: .utility) { PhotoLibrary.fetchAssets().first }.value
+            guard let latest else {
+                await MainActor.run { self.lastThumbnail = nil }
                 return
             }
-            let image = Thumbnails.make(for: url, maxSide: 160)
-            DispatchQueue.main.async { self.lastThumbnail = image }
+            let image = await PhotoLibrary.thumbnail(for: latest, side: 60)
+            await MainActor.run { self.lastThumbnail = image }
         }
+    }
+
+    /// Minutos que ainda cabem no armazenamento com os ajustes atuais.
+    func remainingMinutes(settings: CaptureSettings) -> Int? {
+        let home = URL(fileURLWithPath: NSHomeDirectory())
+        guard let values = try? home.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]),
+              let free = values.volumeAvailableCapacityForImportantUsage, free > 0 else { return nil }
+        let layout = CropLayout(bufferSize: bufferSize)
+        var bitsPerSecond = 0
+        if settings.mode.recordsVertical { bitsPerSecond += settings.bitrate(for: layout.storedFrameSize(settings.resolution)) }
+        if settings.mode.recordsHorizontal { bitsPerSecond += settings.bitrate(for: layout.storedBandSize(settings.resolution)) }
+        guard bitsPerSecond > 0 else { return nil }
+        let bytesPerMinute = Double(bitsPerSecond) / 8 * 60 * 1.05
+        return Int(Double(free) / bytesPerMinute)
     }
 
     func flash(_ message: String) {
@@ -856,6 +1011,7 @@ final class CameraEngine: NSObject, ObservableObject {
         let size = CGSize(width: CVPixelBufferGetWidth(pixelBuffer), height: CVPixelBufferGetHeight(pixelBuffer))
         if size != lastBufferSize {
             lastBufferSize = size
+            log("Quadro: \(Int(size.width))x\(Int(size.height))")
             DispatchQueue.main.async { self.bufferSize = size }
         }
         let layout = CropLayout(bufferSize: size)
@@ -875,8 +1031,8 @@ final class CameraEngine: NSObject, ObservableObject {
             analyze(image, zebra: zebra, histogram: histo)
         }
 
-        guard recordingActive else { return }
-        let writers = [writerV, writerH].compactMap { $0 }
+        guard recordingActive, let plan else { return }
+        let writers = [writerFrame, writerBand].compactMap { $0 }
         guard !writers.isEmpty else { return }
 
         if !writingStarted {
@@ -896,12 +1052,10 @@ final class CameraEngine: NSObject, ObservableObject {
             log("Primeiro quadro: \(Int(size.width))x\(Int(size.height))")
         }
 
-        if let v = writerV { render(image, crop: layout.verticalRect(), into: v, at: pts) }
-        if let h = writerH {
-            let r = layout.horizontalRect(pan: currentPan)
-            render(image, crop: r, into: h, at: pts)
-            if frameCounter % 3 == 0 { makeMiniPreview(image, crop: r) }
-        }
+        if let f = writerFrame { render(image, crop: layout.frameRect(), into: f, at: pts, mirror: plan.mirror) }
+        let band = layout.bandRect(pan: currentPan)
+        if let b = writerBand { render(image, crop: band, into: b, at: pts, mirror: plan.mirror) }
+        if plan.recordFrame && plan.recordBand && frameCounter % 3 == 0 { makeMiniPreview(image, crop: band) }
 
         let second = Int(CMTimeGetSeconds(CMTimeSubtract(pts, startTime)))
         if second != lastLoggedSecond {
@@ -914,7 +1068,7 @@ final class CameraEngine: NSObject, ObservableObject {
         }
     }
 
-    private func render(_ image: CIImage, crop r: CGRect, into track: TrackWriter, at pts: CMTime) {
+    private func render(_ image: CIImage, crop r: CGRect, into track: TrackWriter, at pts: CMTime, mirror: Bool) {
         guard track.writer.status == .writing else { return }
         guard track.videoInput.isReadyForMoreMediaData, let pool = track.adaptor.pixelBufferPool else {
             track.droppedFrames += 1
@@ -930,10 +1084,14 @@ final class CameraEngine: NSObject, ObservableObject {
         let ciRect = CGRect(x: r.minX, y: image.extent.height - r.maxY, width: r.width, height: r.height)
         let sx = track.storedSize.width / ciRect.width
         let sy = track.storedSize.height / ciRect.height
-        let cropped = image
+        var cropped = image
             .cropped(to: ciRect)
             .transformed(by: CGAffineTransform(translationX: -ciRect.minX, y: -ciRect.minY))
             .transformed(by: CGAffineTransform(scaleX: sx, y: sy))
+        if mirror {
+            cropped = cropped.transformed(by: CGAffineTransform(scaleX: -1, y: 1)
+                .translatedBy(x: -track.storedSize.width, y: 0))
+        }
         ciContext.render(cropped, to: output, bounds: CGRect(origin: .zero, size: track.storedSize), colorSpace: colorSpace)
 
         if track.adaptor.append(output, withPresentationTime: pts) {
@@ -946,20 +1104,20 @@ final class CameraEngine: NSObject, ObservableObject {
         }
     }
 
+    /// Miniatura ao vivo da faixa (do jeito que aparece no visor).
     private func makeMiniPreview(_ image: CIImage, crop r: CGRect) {
         let ciRect = CGRect(x: r.minX, y: image.extent.height - r.maxY, width: r.width, height: r.height)
-        var small = image.cropped(to: ciRect).oriented(.right)
-        let scale = 240.0 / max(small.extent.width, 1)
+        var small = image.cropped(to: ciRect)
+        let scale = 240.0 / max(small.extent.width, small.extent.height, 1)
         small = small.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         guard let cg = ciContext.createCGImage(small, from: small.extent) else { return }
         DispatchQueue.main.async { self.miniPreview = cg }
     }
 
     private func analyze(_ image: CIImage, zebra: Bool, histogram: Bool) {
-        var portrait = image.oriented(.right)
-        let scale = 72.0 / max(portrait.extent.width, 1)
-        portrait = portrait.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-        guard let cg = ciContext.createCGImage(portrait, from: portrait.extent) else { return }
+        let scale = 72.0 / max(image.extent.width, 1)
+        let small = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        guard let cg = ciContext.createCGImage(small, from: small.extent) else { return }
         guard let result = FrameAnalyzer.analyze(cg, zebra: zebra, histogram: histogram) else { return }
         DispatchQueue.main.async {
             if zebra { self.zebraImage = result.zebra }
@@ -979,7 +1137,7 @@ final class CameraEngine: NSObject, ObservableObject {
         guard recordingActive, writingStarted else { return }
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
         guard CMTimeCompare(pts, startTime) >= 0 else { return }
-        for track in [writerV, writerH] {
+        for track in [writerFrame, writerBand] {
             guard let track, track.writer.status == .writing,
                   let input = track.audioInput, input.isReadyForMoreMediaData else { continue }
             input.append(sampleBuffer)

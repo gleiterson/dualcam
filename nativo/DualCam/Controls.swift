@@ -168,11 +168,24 @@ struct HistogramView: View {
 
 // MARK: - Atalhos à direita
 
+private struct TileOrientationKey: EnvironmentKey {
+    static let defaultValue: HoldOrientation = .portrait
+}
+
+extension EnvironmentValues {
+    /// Orientação usada pelos atalhos para girar o texto junto com o aparelho.
+    var tileOrientation: HoldOrientation {
+        get { self[TileOrientationKey.self] }
+        set { self[TileOrientationKey.self] = newValue }
+    }
+}
+
 struct ShortcutTile: View {
     let title: String
     let value: String
     var active = false
     let action: () -> Void
+    @Environment(\.tileOrientation) private var orientation
 
     var body: some View {
         Button(action: action) {
@@ -187,6 +200,7 @@ struct ShortcutTile: View {
                     .minimumScaleFactor(0.7)
             }
             .frame(width: 54, height: 46)
+            .followsDevice(orientation)
             .glass(radius: 12)
         }
         .buttonStyle(.plain)

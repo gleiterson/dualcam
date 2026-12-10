@@ -1,12 +1,16 @@
 import SwiftUI
 
 /// Tudo o que fica por cima da imagem da câmera: escurecimento, molduras, grade, zebra,
-/// nível e marcador de foco. Arraste na vertical para mover o 16:9; toque para focar.
+/// nível e marcador de foco. Arraste na vertical para mover a faixa; toque para focar.
+///
+/// Em pé: a imagem inteira é o 9:16 e a faixa azul é o 16:9.
+/// Deitado: a imagem inteira é o 16:9 (nítido) e a faixa é o 9:16.
 struct ViewfinderOverlay: View {
     let layout: CropLayout
     @Binding var pan: CGFloat
     let mode: CaptureMode
     let resolution: OutputResolution
+    let orientation: HoldOrientation
     let isRecording: Bool
     let bandLocked: Bool
     let showGrid: Bool
@@ -15,17 +19,22 @@ struct ViewfinderOverlay: View {
     let levelAngle: Double
     let mirrored: Bool
     let onFocus: (CGPoint) -> Void
+    var onPanEnded: (() -> Void)?
 
     @State private var focusPoint: CGPoint?
     @State private var focusToken = 0
 
+    private var landscape: Bool { orientation.isLandscape }
+    /// O quadro inteiro entra na gravação?
+    private var showFrame: Bool { landscape ? mode.recordsHorizontal : mode.recordsVertical }
+    /// A faixa entra na gravação?
+    private var showBand: Bool { landscape ? mode.recordsVertical : mode.recordsHorizontal }
+
     var body: some View {
         GeometryReader { geo in
             let size = geo.size
-            let vRect = scaled(layout.displayRect(for: layout.verticalRect()), to: size)
-            let hRect = scaled(layout.displayRect(for: layout.horizontalRect(pan: pan)), to: size)
-            let showV = mode != .horizontal
-            let showH = mode != .vertical
+            let fRect = scaled(layout.displayRect(for: layout.frameRect()), to: size)
+            let bRect = scaled(layout.displayRect(for: layout.bandRect(pan: pan)), to: size)
 
             ZStack(alignment: .topLeading) {
                 if let zebra {
@@ -37,24 +46,24 @@ struct ViewfinderOverlay: View {
                         .allowsHitTesting(false)
                 }
 
-                dims(size: size, vRect: showV ? vRect : nil, hRect: showH ? hRect : nil)
+                dims(size: size, frame: showFrame ? fRect : nil, band: showBand ? bRect : nil)
 
                 if showGrid { grid(size: size) }
 
-                if showV {
-                    frameBox(vRect, color: isRecording ? .dcRec : .dcAmber, lineWidth: 2.5)
-                    chip("9:16 · \(resolution.shortSide)×\(resolution.longSide)", color: .dcAmber)
-                        .position(x: vRect.midX, y: vRect.maxY - 22)
+                if showFrame {
+                    frameBox(fRect, color: isRecording ? .dcRec : .dcAmber, lineWidth: 2.5)
+                    chip(frameLabel, color: .dcAmber)
+                        .followsDevice(orientation)
+                        .position(frameChipPosition(fRect))
                 }
-                if showH {
-                    frameBox(hRect, color: .dcCyan, lineWidth: 2)
-                    chip("16:9 · \(resolution.longSide)×\(resolution.shortSide)", color: .dcCyan)
-                        .fixedSize()
-                        .padding(8)
-                        .offset(x: hRect.minX, y: hRect.minY)
+                if showBand {
+                    frameBox(bRect, color: .dcCyan, lineWidth: 2)
+                    chip(bandLabel, color: .dcCyan)
+                        .followsDevice(orientation)
+                        .position(bandChipPosition(bRect))
                     if !bandLocked {
                         bandHandle
-                            .position(x: hRect.midX, y: hRect.maxY)
+                            .position(x: bRect.midX, y: bRect.maxY)
                     }
                 }
 
@@ -63,7 +72,7 @@ struct ViewfinderOverlay: View {
                     Rectangle()
                         .fill(ok ? Color.dcGreen : Color.white.opacity(0.85))
                         .frame(width: 130, height: 2)
-                        .rotationEffect(.radians(-levelAngle))
+                        .rotationEffect(.radians(orientation.uiAngle.radians - levelAngle))
                         .position(x: size.width / 2, y: size.height / 2)
                         .allowsHitTesting(false)
                 }
@@ -85,6 +94,7 @@ struct ViewfinderOverlay: View {
                         guard canPan, size.height > 0 else { return }
                         pan = layout.pan(forDisplayCenterY: value.location.y / size.height)
                     }
+                    .onEnded { _ in onPanEnded?() }
             )
             .simultaneousGesture(
                 SpatialTapGesture()
@@ -92,14 +102,46 @@ struct ViewfinderOverlay: View {
                         guard size.width > 0, size.height > 0 else { return }
                         let loc = value.location
                         showFocus(at: loc)
-                        let p = CGPoint(x: loc.x / size.width, y: loc.y / size.height)
-                        onFocus(layout.devicePoint(forDisplayPoint: p, mirrored: mirrored))
+                        onFocus(CGPoint(x: loc.x / size.width, y: loc.y / size.height))
                     }
             )
         }
     }
 
-    private var canPan: Bool { !bandLocked && mode != .vertical }
+    private var canPan: Bool { !bandLocked && showBand }
+
+    // MARK: Etiquetas
+
+    private var frameLabel: String {
+        let s = layout.storedFrameSize(resolution)
+        let w = Int(s.width), h = Int(s.height)
+        return landscape ? "16:9 · \(h)×\(w)" : "9:16 · \(w)×\(h)"
+    }
+
+    private var bandLabel: String {
+        let s = layout.storedBandSize(resolution)
+        let w = Int(s.width), h = Int(s.height)
+        return landscape ? "9:16 · \(h)×\(w)" : "16:9 · \(w)×\(h)"
+    }
+
+    /// Etiqueta do quadro: no canto que fica "em cima à esquerda" para quem segura o celular,
+    /// abaixo da barra de cima, longe dos modos e do botão de gravar.
+    private func frameChipPosition(_ r: CGRect) -> CGPoint {
+        switch orientation {
+        case .portrait: return CGPoint(x: r.minX + 62, y: r.minY + 74)
+        case .landscapeLeft: return CGPoint(x: r.maxX - 74, y: r.minY + 120)
+        case .landscapeRight: return CGPoint(x: r.minX + 74, y: r.maxY - 220)
+        case .upsideDown: return CGPoint(x: r.maxX - 62, y: r.maxY - 220)
+        }
+    }
+
+    private func bandChipPosition(_ r: CGRect) -> CGPoint {
+        switch orientation {
+        case .portrait, .upsideDown: return CGPoint(x: r.minX + 62, y: r.minY + 16)
+        case .landscapeLeft: return CGPoint(x: r.maxX - 16, y: r.midY)
+        case .landscapeRight: return CGPoint(x: r.minX + 16, y: r.midY)
+        }
+    }
 
     private func showFocus(at p: CGPoint) {
         focusToken += 1
@@ -115,12 +157,12 @@ struct ViewfinderOverlay: View {
     }
 
     /// Escurece o que não entra em nenhum dos arquivos.
-    private func dims(size: CGSize, vRect: CGRect?, hRect: CGRect?) -> some View {
+    private func dims(size: CGSize, frame: CGRect?, band: CGRect?) -> some View {
         Canvas { context, canvasSize in
             context.fill(Path(CGRect(origin: .zero, size: canvasSize)), with: .color(.black.opacity(0.5)))
             context.blendMode = .destinationOut
-            if let vRect { context.fill(Path(vRect), with: .color(.black)) }
-            if let hRect { context.fill(Path(hRect), with: .color(.black)) }
+            if let frame { context.fill(Path(frame), with: .color(.black)) }
+            if let band { context.fill(Path(band), with: .color(.black)) }
         }
         .frame(width: size.width, height: size.height)
         .allowsHitTesting(false)
@@ -154,6 +196,7 @@ struct ViewfinderOverlay: View {
             .padding(.horizontal, 7)
             .padding(.vertical, 3)
             .background(color, in: RoundedRectangle(cornerRadius: 5))
+            .fixedSize()
             .allowsHitTesting(false)
     }
 

@@ -1,5 +1,6 @@
 import SwiftUI
 import AVKit
+import Photos
 
 /// Abre o app Fotos.
 @MainActor
@@ -70,81 +71,164 @@ struct MediaViewer: View {
     }
 }
 
-// MARK: - Galeria do app
+// MARK: - Galeria do app (álbum DualCam do Fotos)
+
+/// Miniatura de um item do Fotos.
+struct AssetThumbnail: View {
+    let asset: PHAsset
+    var side: CGFloat = 140
+    @State private var image: UIImage?
+
+    var body: some View {
+        ZStack {
+            Color.white.opacity(0.06)
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else {
+                ProgressView()
+            }
+        }
+        .clipped()
+        .task(id: asset.localIdentifier) {
+            image = await PhotoLibrary.thumbnail(for: asset, side: side)
+        }
+    }
+}
+
+/// Abre um vídeo ou foto do álbum.
+struct AssetViewer: View {
+    let asset: PHAsset
+    @Environment(\.dismiss) private var dismiss
+    @State private var player: AVPlayer?
+    @State private var image: UIImage?
+    @State private var shareURL: URL?
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                Color.black.ignoresSafeArea()
+                if asset.mediaType == .video {
+                    if let player {
+                        VideoPlayer(player: player)
+                    } else {
+                        ProgressView()
+                    }
+                } else if let image {
+                    Image(uiImage: image).resizable().scaledToFit()
+                } else {
+                    ProgressView()
+                }
+            }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { Button("Fechar") { dismiss() } }
+                ToolbarItem(placement: .topBarTrailing) {
+                    if let shareURL {
+                        ShareLink(item: shareURL) { Image(systemName: "square.and.arrow.up") }
+                    } else {
+                        ProgressView()
+                    }
+                }
+            }
+        }
+        .task {
+            if asset.mediaType == .video {
+                if let item = await PhotoLibrary.playerItem(for: asset) {
+                    let p = AVPlayer(playerItem: item)
+                    player = p
+                    p.play()
+                }
+            } else {
+                image = await PhotoLibrary.fullImage(for: asset)
+            }
+            shareURL = await PhotoLibrary.exportFile(for: asset)
+        }
+        .onDisappear { player?.pause() }
+    }
+}
+
+struct IdentifiedAsset: Identifiable {
+    let asset: PHAsset
+    var id: String { asset.localIdentifier }
+}
 
 struct GalleryView: View {
-    @StateObject private var store = RecordingStore()
+    @StateObject private var store = TakeStore()
     @Environment(\.dismiss) private var dismiss
-    @State private var viewing: URL?
-    @State private var confirmDeleteAll = false
+    @State private var viewing: IdentifiedAsset?
+    @State private var sharing: [URL] = []
+    @State private var preparingShare: String?
     let onChange: () -> Void
 
     var body: some View {
         NavigationStack {
             Group {
-                if store.sessions.isEmpty {
+                if !store.hasAccess {
+                    VStack(spacing: 12) {
+                        Image(systemName: "lock.shield").font(.system(size: 40)).foregroundStyle(.secondary)
+                        Text("Para ver as gravações aqui, libere o acesso às fotos.")
+                            .multilineTextAlignment(.center)
+                            .foregroundStyle(.secondary)
+                        Button("Abrir Ajustes do iPhone") {
+                            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                        }
+                    }
+                    .padding()
+                } else if store.takes.isEmpty {
                     VStack(spacing: 12) {
                         Image(systemName: "film.stack").font(.system(size: 40)).foregroundStyle(.secondary)
-                        Text("Nenhuma gravação guardada no app.").foregroundStyle(.secondary)
-                        Button("Abrir o app Fotos") { openPhotosApp() }
+                        Text("Nenhuma gravação no álbum DualCam ainda.").foregroundStyle(.secondary)
                     }
                 } else {
                     List {
-                        ForEach(store.sessions) { session in
-                            sessionRow(session)
+                        ForEach(store.takes) { take in
+                            takeRow(take)
                         }
                     }
                     .listStyle(.insetGrouped)
                 }
             }
-            .navigationTitle("Gravações")
+            .navigationTitle("Álbum DualCam")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { Button("Fechar") { dismiss() } }
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button { openPhotosApp() } label: { Image(systemName: "photo.on.rectangle") }
-                    if !store.sessions.isEmpty {
-                        Button(role: .destructive) { confirmDeleteAll = true } label: { Image(systemName: "trash") }
-                    }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { openPhotosApp() } label: { Label("Fotos", systemImage: "photo.on.rectangle") }
                 }
             }
-            .confirmationDialog("Apagar todas as gravações guardadas no app? (O que já está na galeria de fotos continua lá.)",
-                                isPresented: $confirmDeleteAll, titleVisibility: .visible) {
-                Button("Apagar tudo", role: .destructive) {
-                    store.deleteAll()
-                    onChange()
-                }
+            .sheet(item: $viewing) { item in
+                AssetViewer(asset: item.asset)
             }
-            .sheet(item: Binding(get: { viewing.map { IdentifiedURL(url: $0) } },
-                                 set: { viewing = $0?.url })) { item in
-                MediaViewer(url: item.url)
+            .sheet(isPresented: Binding(get: { !sharing.isEmpty }, set: { if !$0 { sharing = [] } })) {
+                ShareSheet(items: sharing)
             }
         }
-        .onAppear { store.reload() }
+        .task { await store.reload() }
         .tint(Color.dcAmber)
     }
 
-    private func sessionRow(_ session: RecordingSession) -> some View {
+    private func takeRow(_ take: Take) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text(session.date, format: .dateTime.day().month().hour().minute())
+                Text(take.date, format: .dateTime.day().month().hour().minute())
                     .font(.subheadline.weight(.semibold))
                 Spacer()
-                Text("\(session.isPhoto ? "Foto" : "Vídeo") · \(ByteCountFormatter.string(fromByteCount: Int64(session.totalBytes), countStyle: .file))")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                if let d = take.sorted.first?.duration, d > 0 {
+                    Text(timeText(d)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                } else if take.isPhoto {
+                    Text("Foto").font(.caption).foregroundStyle(.secondary)
+                }
             }
             HStack(alignment: .bottom, spacing: 10) {
-                ForEach(session.files, id: \.self) { url in
-                    let vertical = url.lastPathComponent.contains("vertical")
+                ForEach(take.sorted, id: \.localIdentifier) { asset in
+                    let vertical = asset.pixelHeight > asset.pixelWidth
                     Button {
-                        viewing = url
+                        viewing = IdentifiedAsset(asset: asset)
                     } label: {
-                        ThumbnailView(url: url)
+                        AssetThumbnail(asset: asset)
                             .frame(width: vertical ? 72 : 128, height: vertical ? 128 : 72)
                             .clipShape(RoundedRectangle(cornerRadius: 8))
                             .overlay(alignment: .bottomLeading) {
-                                Text(vertical ? "9:16" : "16:9")
+                                Text("\(vertical ? "9:16" : "16:9") · \(min(asset.pixelWidth, asset.pixelHeight))p")
                                     .font(.system(size: 10, weight: .bold))
                                     .foregroundStyle(.black)
                                     .padding(.horizontal, 4)
@@ -156,15 +240,24 @@ struct GalleryView: View {
                 }
             }
             HStack {
-                ShareLink(items: session.files) {
-                    Label("Salvar / enviar", systemImage: "square.and.arrow.up")
-                        .font(.subheadline.weight(.semibold))
+                Button {
+                    share(take)
+                } label: {
+                    if preparingShare == take.id {
+                        ProgressView().frame(maxWidth: 90)
+                    } else {
+                        Label("Enviar", systemImage: "square.and.arrow.up").font(.subheadline.weight(.semibold))
+                    }
                 }
                 .buttonStyle(.bordered)
                 Spacer()
                 Button(role: .destructive) {
-                    store.delete(session)
-                    onChange()
+                    Task {
+                        if await PhotoLibrary.delete(take.assets) {
+                            await store.reload()
+                            onChange()
+                        }
+                    }
                 } label: {
                     Label("Apagar", systemImage: "trash").font(.subheadline)
                 }
@@ -173,6 +266,27 @@ struct GalleryView: View {
         }
         .padding(.vertical, 6)
     }
+
+    private func share(_ take: Take) {
+        preparingShare = take.id
+        Task {
+            var urls: [URL] = []
+            for asset in take.sorted {
+                if let url = await PhotoLibrary.exportFile(for: asset) { urls.append(url) }
+            }
+            preparingShare = nil
+            sharing = urls
+        }
+    }
+}
+
+/// Folha de compartilhamento do iOS (WhatsApp, AirDrop, Salvar em Arquivos…).
+struct ShareSheet: UIViewControllerRepresentable {
+    let items: [URL]
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
 
 struct IdentifiedURL: Identifiable {
@@ -230,9 +344,10 @@ struct ReviewView: View {
                 }
                 .buttonStyle(.bordered)
                 Button {
-                    if data.savedToPhotos { openPhotosApp() } else { dismiss(); onOpenGallery() }
+                    dismiss()
+                    if data.savedToPhotos { onOpenGallery() } else { openPhotosApp() }
                 } label: {
-                    Label(data.savedToPhotos ? "Fotos" : "Gravações", systemImage: "photo.on.rectangle")
+                    Label(data.savedToPhotos ? "Álbum" : "Fotos", systemImage: "photo.on.rectangle")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.bordered)

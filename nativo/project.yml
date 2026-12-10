@@ -6,8 +6,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.2.0"
-    CURRENT_PROJECT_VERSION: "2"
+    MARKETING_VERSION: "0.3.0"
+    CURRENT_PROJECT_VERSION: "3"
 targets:
   DualCam:
     type: application
@@ -18,6 +18,8 @@ targets:
       path: DualCam/Info.plist
       properties:
         CFBundleDisplayName: DualCam
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         UILaunchScreen: {}
         UIRequiresFullScreen: true
         UIStatusBarHidden: true
@@ -26,6 +28,8 @@ targets:
         NSCameraUsageDescription: "O DualCam usa a câmera para gravar vídeos em 9:16 e 16:9 ao mesmo tempo."
         NSMicrophoneUsageDescription: "O DualCam usa o microfone para gravar o áudio dos vídeos."
         NSPhotoLibraryAddUsageDescription: "O DualCam salva os vídeos gravados na sua galeria."
+        NSPhotoLibraryUsageDescription: "O DualCam mostra as suas gravações do álbum DualCam."
+        NSMotionUsageDescription: "O DualCam usa o movimento do aparelho para o nível e para saber se o celular está em pé ou deitado."
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
     settings:
@@ -33,6 +37,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.gleiterson.dualcam
         TARGETED_DEVICE_FAMILY: "1"
         INFOPLIST_FILE: DualCam/Info.plist
+        SWIFT_OBJC_BRIDGING_HEADER: DualCam/DualCam-Bridging-Header.h
 schemes:
   DualCam:
     build:

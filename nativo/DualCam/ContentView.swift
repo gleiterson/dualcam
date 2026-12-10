@@ -12,9 +12,13 @@ struct ContentView: View {
     @State private var proTab: ProTab = .ev
     @State private var bandLocked = false
     @State private var showHint = false
+    @State private var minutesLeft: Int?
 
     private var settings: CaptureSettings { store.value }
     private var layout: CropLayout { CropLayout(bufferSize: engine.bufferSize) }
+    /// Ícones acompanham o aparelho; os recortes ficam travados na orientação do início da gravação.
+    private var iconOrientation: HoldOrientation { motion.orientation }
+    private var cropOrientation: HoldOrientation { engine.isRecording ? engine.recordingOrientation : motion.orientation }
 
     var body: some View {
         GeometryReader { geo in
@@ -32,14 +36,15 @@ struct ContentView: View {
                             withAnimation(.spring(duration: 0.3)) { showPro = false }
                         }
                         .padding(.horizontal, 6)
+                        .padding(.bottom, 4)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
-                    } else {
-                        bottomControls
                     }
+                    bottomControls
                 }
 
                 if let message = engine.statusMessage {
                     Toast(text: message)
+                        .followsDevice(iconOrientation)
                         .padding(.top, 70)
                         .transition(.opacity)
                         .allowsHitTesting(false)
@@ -52,20 +57,25 @@ struct ContentView: View {
         .task {
             await engine.start(settings: store.value)
             motion.start()
+            engine.refreshThumbnail()
+            updateMinutes()
         }
         .onChange(of: store.value) { _, newValue in
             engine.apply(newValue)
+            updateMinutes()
         }
+        .onChange(of: engine.bufferSize) { _, _ in updateMinutes() }
         .onChange(of: engine.isRecording) { _, recording in
             if recording {
                 showPro = false
-                if settings.mode != .vertical {
+                if bandRecorded && settings.mode != .photo {
                     showHint = true
                     DispatchQueue.main.asyncAfter(deadline: .now() + 4) { showHint = false }
                 }
             } else {
                 bandLocked = false
                 showHint = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { updateMinutes() }
             }
         }
         .sheet(isPresented: $showSettings) {
@@ -74,11 +84,28 @@ struct ContentView: View {
         .sheet(isPresented: $showGallery) {
             GalleryView { engine.refreshThumbnail() }
         }
-        .sheet(item: $engine.review) { data in
+        .sheet(item: $engine.review, onDismiss: { engine.reviewClosed() }) { data in
             ReviewView(data: data) {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { showGallery = true }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { showGallery = true }
             }
         }
+    }
+
+    // MARK: Ações
+
+    private func mainAction() {
+        guard !engine.isBusy, !showSettings, !showGallery, engine.review == nil else { return }
+        if engine.isRecording {
+            engine.stopRecording()
+        } else if settings.mode == .photo {
+            engine.takePhoto(mode: .dual, orientation: motion.orientation)
+        } else {
+            engine.startRecording(orientation: motion.orientation)
+        }
+    }
+
+    private func updateMinutes() {
+        minutesLeft = engine.remainingMinutes(settings: store.value)
     }
 
     // MARK: Visor
@@ -87,23 +114,24 @@ struct ContentView: View {
         ZStack(alignment: .top) {
             Color.black
 
-            CameraPreview(session: engine.session, configVersion: engine.configVersion)
+            CameraPreview(engine: engine, configVersion: engine.configVersion, onHardwareButton: mainAction)
                 .overlay {
                     ViewfinderOverlay(
                         layout: layout,
                         pan: $engine.pan,
                         mode: settings.mode,
                         resolution: settings.resolution,
+                        orientation: cropOrientation,
                         isRecording: engine.isRecording,
                         bandLocked: bandLocked,
                         showGrid: settings.grid,
                         zebra: settings.zebra ? engine.zebraImage : nil,
                         showLevel: settings.level && motion.isUpright,
                         levelAngle: motion.angle,
-                        mirrored: engine.position == .front
-                    ) { point in
-                        engine.focus(at: point)
-                    }
+                        mirrored: engine.position == .front,
+                        onFocus: { point in engine.focus(atDisplayPoint: point) },
+                        onPanEnded: { store.value.lastPan = Double(engine.pan) }
+                    )
                 }
                 .aspectRatio(layout.displayAspect, contentMode: .fit)
                 .frame(width: width)
@@ -116,13 +144,14 @@ struct ContentView: View {
                         HistogramView(bins: engine.histogram)
                     }
                     Spacer()
-                    if engine.isRecording, settings.mode == .dual, let mini = engine.miniPreview {
+                    if engine.isRecording, let mini = engine.miniPreview {
                         miniPreview(mini)
                     }
                 }
                 Spacer()
                 if showHint {
-                    Text("Arraste a faixa azul para reenquadrar")
+                    Text(cropOrientation.isLandscape ? "Arraste a faixa azul para reenquadrar o 9:16"
+                                                     : "Arraste a faixa azul para reenquadrar o 16:9")
                         .font(.footnote.weight(.semibold))
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
@@ -137,8 +166,8 @@ struct ContentView: View {
             if !engine.isRecording && !showPro {
                 shortcuts
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
-                    .padding(.trailing, 12)
-                    .padding(.bottom, 140)
+                    .padding(.trailing, 10)
+                    .padding(.bottom, 150)
             }
         }
         .frame(width: width, height: height)
@@ -146,15 +175,26 @@ struct ContentView: View {
     }
 
     private var topBar: some View {
-        HStack {
-            RoundIconButton(systemName: engine.torchOn ? "bolt.fill" : "bolt.slash.fill", size: 40, active: engine.torchOn) {
+        HStack(alignment: .top) {
+            RoundIconButton(systemName: engine.torchOn ? "flashlight.on.fill" : "flashlight.off.fill",
+                            size: 40, active: engine.torchOn) {
                 if engine.caps.hasTorch { engine.toggleTorch() } else { engine.flash("Lanterna indisponível nesta câmera") }
             }
-            .opacity(engine.caps.hasTorch ? 1 : 0.45)
+            .followsDevice(iconOrientation)
+            .opacity(engine.caps.hasTorch ? 1 : 0.4)
             Spacer()
-            formatPill
+            VStack(spacing: 4) {
+                formatPill
+                if let minutesLeft {
+                    Text(minutesLeft > 600 ? "+10 h livres" : "≈ \(minutesLeft) min livres")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(minutesLeft < 5 ? Color.dcRec : Color.white.opacity(0.75))
+                        .shadow(radius: 2)
+                }
+            }
             Spacer()
             RoundIconButton(systemName: "gearshape.fill", size: 40) { showSettings = true }
+                .followsDevice(iconOrientation)
         }
     }
 
@@ -210,14 +250,16 @@ struct ContentView: View {
     }
 
     private func miniPreview(_ image: CGImage) -> some View {
-        VStack(alignment: .trailing, spacing: 4) {
+        let aspect = CGFloat(image.width) / CGFloat(max(image.height, 1))
+        return VStack(alignment: .trailing, spacing: 4) {
             Image(decorative: image, scale: 1)
                 .resizable()
-                .aspectRatio(16.0 / 9.0, contentMode: .fit)
+                .aspectRatio(aspect, contentMode: .fit)
                 .frame(width: 128)
+                .scaleEffect(x: engine.position == .front ? -1 : 1, y: 1)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.dcCyan, lineWidth: 1.5))
-            Text("saída 16:9 ao vivo")
+            Text(cropOrientation.isLandscape ? "saída 9:16 ao vivo" : "saída 16:9 ao vivo")
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(Color.white.opacity(0.8))
         }
@@ -240,10 +282,16 @@ struct ContentView: View {
                     engine.toggleAEAFLock()
                 }
             }
-            ShortcutTile(title: "PRO", value: "ajustes") {
+            ShortcutTile(title: "PRO", value: "manual", active: settings.manualLens) {
                 openPro(nil)
             }
         }
+        .environment(\.tileOrientation, iconOrientation)
+    }
+
+    /// A faixa entra na gravação atual?
+    private var bandRecorded: Bool {
+        cropOrientation.isLandscape ? settings.mode.recordsVertical : settings.mode.recordsHorizontal
     }
 
     private func openPro(_ tab: ProTab?) {
@@ -255,23 +303,27 @@ struct ContentView: View {
 
     private var bottomControls: some View {
         VStack(spacing: 14) {
-            if engine.caps.zoomStops.count > 1 {
-                ZoomPills(stops: engine.caps.zoomStops, current: engine.zoomLabel) { engine.setZoom($0) }
-            }
-            if !engine.isRecording {
-                ModePicker(mode: settings.mode) { m in
-                    store.value.mode = m
+            if !showPro {
+                if engine.caps.zoomStops.count > 1 {
+                    ZoomPills(stops: engine.caps.zoomStops, current: engine.zoomLabel) { engine.setZoom($0) }
+                        .followsDevice(iconOrientation)
+                }
+                if !engine.isRecording {
+                    ModePicker(mode: settings.mode) { m in
+                        store.value.mode = m
+                    }
                 }
             }
             if engine.isRecording { recordingBottomBar } else { idleBottomBar }
         }
         .padding(.bottom, 8)
-        .padding(.top, 30)
+        .padding(.top, showPro ? 4 : 30)
         .frame(maxWidth: .infinity)
         .background(
             LinearGradient(colors: [.clear, .black.opacity(0.55), .black.opacity(0.85)],
                            startPoint: .top, endPoint: .bottom)
                 .allowsHitTesting(false)
+                .opacity(showPro ? 0 : 1)
         )
     }
 
@@ -290,27 +342,23 @@ struct ContentView: View {
             .frame(width: 50, height: 50)
             .clipShape(RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.6), lineWidth: 1.5))
+            .followsDevice(iconOrientation)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Gravações")
+        .accessibilityLabel("Álbum DualCam")
     }
 
     private var idleBottomBar: some View {
         HStack {
             galleryButton
             Spacer()
-            RecordButton(isRecording: false, isPhoto: settings.mode == .photo) {
-                if settings.mode == .photo {
-                    engine.takePhoto(mode: .dual)
-                } else {
-                    engine.startRecording()
-                }
-            }
-            .disabled(engine.isBusy)
+            RecordButton(isRecording: false, isPhoto: settings.mode == .photo) { mainAction() }
+                .disabled(engine.isBusy)
             Spacer()
             RoundIconButton(systemName: "arrow.triangle.2.circlepath.camera.fill") {
                 engine.toggleCamera()
             }
+            .followsDevice(iconOrientation)
         }
         .padding(.horizontal, 30)
     }
@@ -318,21 +366,20 @@ struct ContentView: View {
     private var recordingBottomBar: some View {
         HStack {
             RoundIconButton(systemName: "camera.fill") {
-                engine.takePhoto(mode: settings.mode == .photo ? .dual : settings.mode)
-                engine.flash("Foto guardada")
+                engine.takePhoto(mode: settings.mode == .photo ? .dual : settings.mode, orientation: engine.recordingOrientation)
             }
+            .followsDevice(iconOrientation)
             Spacer()
-            RecordButton(isRecording: true, isPhoto: false) {
-                engine.stopRecording()
-            }
-            .disabled(engine.isBusy)
+            RecordButton(isRecording: true, isPhoto: false) { mainAction() }
+                .disabled(engine.isBusy)
             Spacer()
             RoundIconButton(systemName: bandLocked ? "lock.fill" : "lock.open.fill", active: bandLocked) {
                 bandLocked.toggle()
-                engine.flash(bandLocked ? "Faixa 16:9 travada" : "Faixa 16:9 livre")
+                engine.flash(bandLocked ? "Faixa travada" : "Faixa livre")
             }
-            .opacity(settings.mode == .vertical ? 0.3 : 1)
-            .disabled(settings.mode == .vertical)
+            .followsDevice(iconOrientation)
+            .opacity(bandRecorded ? 1 : 0.3)
+            .disabled(!bandRecorded)
         }
         .padding(.horizontal, 30)
     }

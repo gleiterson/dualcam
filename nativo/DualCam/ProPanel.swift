@@ -44,15 +44,18 @@ struct ProPanel: View {
 
             valueRow
             ruler
-            toggles
+            lensHint
         }
         .padding(.horizontal, 16)
-        .padding(.bottom, 18)
+        .padding(.bottom, 14)
         .background(
             RoundedRectangle(cornerRadius: 26, style: .continuous)
                 .fill(Color.dcPanel.opacity(0.96))
         )
         .onAppear {
+            if !tabs.contains(tab) { tab = .ev }
+        }
+        .onChange(of: engine.caps) { _, _ in
             if !tabs.contains(tab) { tab = .ev }
         }
     }
@@ -99,7 +102,7 @@ struct ProPanel: View {
         case .ev: return (String(format: "%+.1f", m.ev), "EV")
         case .iso: return ("\(Int(m.iso))", "ISO")
         case .shutter: return (shutterText(m.shutter), "s")
-        case .wb: return (m.wbAuto ? "Auto" : "\(Int(m.kelvin))", m.wbAuto ? "" : "K")
+        case .wb: return (m.wbAuto ? "Auto" : "\(Int(m.kelvin))", m.wbAuto ? "≈\(Int(m.kelvin / 100) * 100) K" : "K")
         case .focus: return (m.focusAuto ? "Auto" : String(format: "%.2f", m.lens), "")
         }
     }
@@ -209,22 +212,37 @@ struct ProPanel: View {
         }
     }
 
-    // MARK: Botões de ligar/desligar
+    // MARK: Lente fixa
 
-    private var toggles: some View {
-        let s = store.value
-        return LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-            ToggleTile(title: "Travar AE/AF", on: engine.manual.aeafLocked, detail: engine.manual.aeafLocked ? "travado" : "auto") {
-                engine.toggleAEAFLock()
-            }
-            ToggleTile(title: "Zebra", on: s.zebra, detail: s.zebra ? "95%" : "desligado") {
-                store.value.zebra.toggle()
-            }
-            ToggleTile(title: "Histograma", on: s.histogram, detail: s.histogram ? "ligado" : "desligado") {
-                store.value.histogram.toggle()
-            }
-            ToggleTile(title: "Nível", on: s.level, detail: s.level ? "ligado" : "desligado") {
-                store.value.level.toggle()
+    /// A câmera traseira "combinada" (troca de lente sozinha) não aceita ISO/obturador/foco manual.
+    /// Com a lente fixa, esses controles aparecem.
+    @ViewBuilder
+    private var lensHint: some View {
+        if engine.position == .back {
+            if store.value.manualLens {
+                Button {
+                    store.value.manualLens = false
+                } label: {
+                    Label("Lente fixa ligada (controles completos) · voltar ao automático",
+                          systemImage: "camera.aperture")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color.dcAmber)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                }
+                .buttonStyle(.plain)
+            } else if engine.caps.isoRange == nil {
+                Button {
+                    store.value.manualLens = true
+                } label: {
+                    Label("Liberar ISO, obturador e foco (usa uma lente por vez)", systemImage: "slider.horizontal.3")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12)
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.1)))
+                }
+                .buttonStyle(.plain)
             }
         }
     }

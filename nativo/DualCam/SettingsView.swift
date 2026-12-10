@@ -12,15 +12,20 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section {
-                    Picker("Resolução de saída", selection: $store.value.resolution) {
+                    Picker("Resolução", selection: $store.value.resolution) {
                         ForEach(OutputResolution.allCases) { Text($0.rawValue).tag($0) }
                     }
                     .pickerStyle(.segmented)
 
-                    Picker("Quadros por segundo", selection: $store.value.fps) {
-                        Text("24").tag(24)
-                        Text("30").tag(30)
-                        Text("60").tag(60)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Quadros por segundo")
+                        Picker("Quadros por segundo", selection: $store.value.fps) {
+                            Text("24").tag(24)
+                            Text("30").tag(30)
+                            Text("60").tag(60)
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
                     }
 
                     Picker("Codec", selection: $store.value.codec) {
@@ -31,8 +36,8 @@ struct SettingsView: View {
                         ForEach(StabilizationChoice.allCases) { Text($0.rawValue).tag($0) }
                     }
 
-                    Picker("Sensor", selection: $store.value.sensor) {
-                        ForEach(SensorMode.allCases) { Text($0.rawValue).tag($0) }
+                    Picker("Nitidez do recorte", selection: $store.value.sensor) {
+                        ForEach(SensorMode.allCases) { Text($0.label).tag($0) }
                     }
                 } header: {
                     Text("Gravação")
@@ -40,12 +45,22 @@ struct SettingsView: View {
                     Text(qualityNote)
                 }
 
-                Section("Enquadramento") {
-                    Picker("Início do 16:9", selection: $store.value.bandStart) {
-                        ForEach(BandStart.allCases) { Text($0.rawValue).tag($0) }
-                    }
+                Section {
                     Toggle("Grade de terços", isOn: $store.value.grid)
                     Toggle("Nível", isOn: $store.value.level)
+                    Toggle("Zebra (áreas estouradas)", isOn: $store.value.zebra)
+                    Toggle("Histograma", isOn: $store.value.histogram)
+                } header: {
+                    Text("Ajudas no visor")
+                }
+
+                Section {
+                    Toggle("Lente fixa (ISO, obturador e foco manuais)", isOn: $store.value.manualLens)
+                    Toggle("Espelhar vídeo da câmera frontal", isOn: $store.value.mirrorFront)
+                } header: {
+                    Text("Câmera")
+                } footer: {
+                    Text("Com a lente fixa, a troca entre .5×, 1× e 2× fica um pouco mais lenta, mas o painel PRO libera todos os controles. A câmera frontal sempre aparece espelhada na tela; esta opção decide como o vídeo é salvo.")
                 }
 
                 Section("Áudio") {
@@ -53,12 +68,11 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    Toggle("Salvar na galeria", isOn: $store.value.saveToPhotos)
-                    Toggle("Manter cópia no app", isOn: $store.value.keepInApp)
+                    Toggle("Mostrar revisão ao terminar", isOn: $store.value.showReview)
                 } header: {
-                    Text("Salvar")
+                    Text("Depois de gravar")
                 } footer: {
-                    Text("A cópia no app aparece na Galeria do DualCam e no app Arquivos › DualCam.")
+                    Text("Tudo é salvo no álbum DualCam do app Fotos. Toque na miniatura (canto de baixo) para ver as gravações.")
                 }
 
                 Section("Diagnóstico") {
@@ -68,7 +82,7 @@ struct SettingsView: View {
                 Section {
                     EmptyView()
                 } footer: {
-                    Text("DualCam 0.2 · grava 9:16 e 16:9 na mesma tomada")
+                    Text("DualCam \(appVersion) · grava 9:16 e 16:9 na mesma tomada")
                         .frame(maxWidth: .infinity)
                 }
             }
@@ -84,19 +98,23 @@ struct SettingsView: View {
         .tint(Color.dcAmber)
     }
 
+    private var appVersion: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+    }
+
     private var qualityNote: String {
-        let v = layout.verticalRect()
-        let h = layout.horizontalRect(pan: 0.5)
-        // Na cena (em pé): largura x altura
-        let vw = Int(v.height), vh = Int(v.width)
-        let hw = Int(h.height), hh = Int(h.width)
         let r = store.value.resolution
-        var text = "Pixels reais do sensor: 9:16 usa \(vw)×\(vh), 16:9 usa \(hw)×\(hh)."
-        if vw < r.shortSide || hh < r.shortSide {
-            text += " Em \(r.rawValue), parte da imagem é ampliada (fica menos nítida)."
-            if store.value.sensor == .uhd16x9 && r == .p4k {
-                text += " Use o sensor 4:3 para um 16:9 mais nítido."
-            }
+        let frame = layout.storedFrameSize(r)
+        let band = layout.storedBandSize(r)
+        let fw = Int(frame.width), fh = Int(frame.height)
+        let bw = Int(band.width), bh = Int(band.height)
+        var text = "Em pé: 9:16 sai em \(fw)×\(fh) e 16:9 em \(bw)×\(bh). "
+        text += "Deitado: 16:9 sai em \(fh)×\(fw) (sensor inteiro) e 9:16 em \(bh)×\(bw)."
+        if store.value.sensor == .uhd16x9 && r == .p4k {
+            text += " \"Mais nítido (4:3)\" dá mais detalhe ao recorte."
+        }
+        if store.value.sensor == .full4x3 && store.value.fps > 30 {
+            text += " O modo 4:3 pode não existir a 60 qps: o app usa o melhor disponível."
         }
         if store.value.fps == 60 && r == .p4k {
             text += " 4K a 60 qps em dois arquivos é pesado: pode perder quadros e esquentar."

@@ -1,13 +1,22 @@
 import Foundation
 import Combine
 import AVFoundation
+import CoreGraphics
 
 // MARK: - Opções
 
+/// Formato do sensor. O valor bruto fica salvo nos ajustes: não mudar.
 enum SensorMode: String, CaseIterable, Identifiable, Codable {
     case uhd16x9 = "4K 16:9"
     case full4x3 = "4:3 (sensor inteiro)"
     var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .uhd16x9: return "Normal"
+        case .full4x3: return "Mais nítido (4:3)"
+        }
+    }
 }
 
 enum OutputResolution: String, CaseIterable, Identifiable, Codable {
@@ -15,7 +24,6 @@ enum OutputResolution: String, CaseIterable, Identifiable, Codable {
     case p4k = "4K"
     var id: String { rawValue }
 
-    /// Lado maior do arquivo final.
     var longSide: Int { self == .p4k ? 3840 : 1920 }
     var shortSide: Int { self == .p4k ? 2160 : 1080 }
 }
@@ -52,45 +60,54 @@ enum CaptureMode: String, CaseIterable, Identifiable, Codable {
     var recordsHorizontal: Bool { self != .vertical }
 }
 
-enum BandStart: String, CaseIterable, Identifiable, Codable {
-    case top = "Topo"
-    case center = "Centro"
-    case bottom = "Base"
-    var id: String { rawValue }
-
-    var pan: CGFloat {
-        switch self {
-        case .top: return 0
-        case .center: return 0.5
-        case .bottom: return 1
-        }
-    }
-}
-
 // MARK: - Ajustes salvos
 
 struct CaptureSettings: Codable, Equatable {
     var mode: CaptureMode = .dual
     var sensor: SensorMode = .uhd16x9
-    var resolution: OutputResolution = .p1080
+    var resolution: OutputResolution = .p4k
     var fps: Int = 30
     var codec: CodecChoice = .hevc
     var stabilization: StabilizationChoice = .standard
-    var bandStart: BandStart = .center
-    var microphone: Bool = true
-    var saveToPhotos: Bool = true
-    var keepInApp: Bool = true
-    var grid: Bool = true
-    var level: Bool = true
-    var zebra: Bool = false
-    var histogram: Bool = false
+    var microphone = true
+    var grid = true
+    var level = true
+    var zebra = false
+    var histogram = false
+    var showReview = false
+    var mirrorFront = false
+    var manualLens = false
+    var lastPan: Double = 0.5
 
-    /// Taxa de bits de um arquivo (bits/s), proporcional a resolução e fps.
-    var bitrate: Int {
+    init() {}
+
+    /// Lê os ajustes salvos tolerando campos novos ou removidos entre versões.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = CaptureSettings()
+        mode = (try? c.decodeIfPresent(CaptureMode.self, forKey: .mode)) ?? d.mode
+        sensor = (try? c.decodeIfPresent(SensorMode.self, forKey: .sensor)) ?? d.sensor
+        resolution = (try? c.decodeIfPresent(OutputResolution.self, forKey: .resolution)) ?? d.resolution
+        fps = (try? c.decodeIfPresent(Int.self, forKey: .fps)) ?? d.fps
+        codec = (try? c.decodeIfPresent(CodecChoice.self, forKey: .codec)) ?? d.codec
+        stabilization = (try? c.decodeIfPresent(StabilizationChoice.self, forKey: .stabilization)) ?? d.stabilization
+        microphone = (try? c.decodeIfPresent(Bool.self, forKey: .microphone)) ?? d.microphone
+        grid = (try? c.decodeIfPresent(Bool.self, forKey: .grid)) ?? d.grid
+        level = (try? c.decodeIfPresent(Bool.self, forKey: .level)) ?? d.level
+        zebra = (try? c.decodeIfPresent(Bool.self, forKey: .zebra)) ?? d.zebra
+        histogram = (try? c.decodeIfPresent(Bool.self, forKey: .histogram)) ?? d.histogram
+        showReview = (try? c.decodeIfPresent(Bool.self, forKey: .showReview)) ?? d.showReview
+        mirrorFront = (try? c.decodeIfPresent(Bool.self, forKey: .mirrorFront)) ?? d.mirrorFront
+        manualLens = (try? c.decodeIfPresent(Bool.self, forKey: .manualLens)) ?? d.manualLens
+        lastPan = (try? c.decodeIfPresent(Double.self, forKey: .lastPan)) ?? d.lastPan
+    }
+
+    /// Taxa de bits (bits/s) para um arquivo com este tamanho gravado.
+    func bitrate(for size: CGSize) -> Int {
         let base: Double = codec == .hevc ? 11_000_000 : 16_000_000   // 1080p30
-        let pixels = Double(resolution.longSide * resolution.shortSide) / (1920.0 * 1080.0)
+        let pixels = Double(size.width * size.height) / (1920.0 * 1080.0)
         let fpsFactor = Double(fps) / 30.0
-        return Int(min(base * pixels * fpsFactor, 100_000_000))
+        return Int(min(max(base * pixels * fpsFactor, 4_000_000), 100_000_000))
     }
 
     var summary: String {

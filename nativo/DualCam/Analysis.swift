@@ -1,7 +1,5 @@
 import AVFoundation
 import CoreGraphics
-import CoreMotion
-import Combine
 import UIKit
 
 // MARK: - Zebra e histograma
@@ -63,81 +61,5 @@ enum Thumbnails {
         return UIGraphicsImageRenderer(size: size).image { _ in
             image.draw(in: CGRect(origin: .zero, size: size))
         }
-    }
-}
-
-// MARK: - Nível (acelerômetro)
-
-final class MotionLevel: ObservableObject {
-    @Published var angle: Double = 0      // radianos; 0 = celular reto
-    @Published var isUpright = true
-
-    private let manager = CMMotionManager()
-
-    func start() {
-        guard manager.isDeviceMotionAvailable, !manager.isDeviceMotionActive else { return }
-        manager.deviceMotionUpdateInterval = 1.0 / 30.0
-        manager.startDeviceMotionUpdates(to: .main) { [weak self] motion, _ in
-            guard let self, let g = motion?.gravity else { return }
-            let a = atan2(g.x, -g.y)
-            self.angle = self.angle * 0.7 + a * 0.3
-            self.isUpright = abs(g.z) < 0.8
-        }
-    }
-
-    func stop() {
-        manager.stopDeviceMotionUpdates()
-    }
-}
-
-// MARK: - Gravações guardadas no app
-
-struct RecordingSession: Identifiable {
-    let id: String              // "20261210_104832"
-    let date: Date
-    var files: [URL]
-    var isPhoto: Bool { files.allSatisfy { $0.pathExtension.lowercased() == "jpg" } }
-    var totalBytes: Int {
-        files.reduce(0) { sum, url in
-            sum + ((try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0)
-        }
-    }
-}
-
-final class RecordingStore: ObservableObject {
-    @Published var sessions: [RecordingSession] = []
-
-    func reload() {
-        let files = (try? FileManager.default.contentsOfDirectory(at: RecordingFiles.folder,
-                                                                  includingPropertiesForKeys: nil)) ?? []
-        var map: [String: RecordingSession] = [:]
-        let parser = DateFormatter()
-        parser.dateFormat = "yyyyMMdd_HHmmss"
-        for url in files where ["mp4", "jpg"].contains(url.pathExtension.lowercased()) {
-            // DualCam_20261210_104832_vertical_9x16.mp4
-            let parts = url.deletingPathExtension().lastPathComponent.split(separator: "_")
-            guard parts.count >= 3 else { continue }
-            let key = "\(parts[1])_\(parts[2])"
-            let date = parser.date(from: key) ?? Date.distantPast
-            if map[key] == nil { map[key] = RecordingSession(id: key, date: date, files: []) }
-            map[key]?.files.append(url)
-        }
-        sessions = map.values
-            .map { s in
-                var copy = s
-                copy.files.sort { $0.lastPathComponent.contains("vertical") && !$1.lastPathComponent.contains("vertical") }
-                return copy
-            }
-            .sorted { $0.date > $1.date }
-    }
-
-    func delete(_ session: RecordingSession) {
-        for url in session.files { try? FileManager.default.removeItem(at: url) }
-        reload()
-    }
-
-    func deleteAll() {
-        for s in sessions { for url in s.files { try? FileManager.default.removeItem(at: url) } }
-        reload()
     }
 }

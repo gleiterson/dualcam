@@ -2,26 +2,17 @@ import CoreGraphics
 
 /// Geometria dos recortes.
 ///
-/// O buffer do sensor chega sempre "deitado" (landscape: largura >= altura).
-/// Com o celular EM PÉ (o app é travado em retrato):
-///  - o eixo X do buffer corresponde ao eixo VERTICAL da cena (x = 0 é o topo da tela);
-///  - o eixo Y do buffer corresponde ao eixo HORIZONTAL da cena (y = 0 é a direita da tela).
+/// Desde a v0.3 o quadro chega da câmera já EM PÉ (retrato), igual ao que aparece na tela.
+/// Há sempre dois recortes:
+///  - "quadro" (frame): o maior 9:16 em pé que cabe no quadro — é a imagem inteira da tela;
+///  - "faixa" (band): a faixa de largura total com proporção 16:9, que o usuário arrasta na vertical.
 ///
-/// Por isso:
-///  - vídeo 9:16 (em pé) na cena  = retângulo 16:9 no buffer;
-///  - vídeo 16:9 (deitado) na cena = retângulo 9:16 no buffer.
-///
-/// Os arquivos são gravados na orientação do sensor e recebem uma rotação de 90°
-/// nos metadados (transform), então os players mostram na orientação certa.
+/// Com o celular EM PÉ: quadro = arquivo 9:16, faixa = arquivo 16:9.
+/// Com o celular DEITADO: quadro = arquivo 16:9 (sensor inteiro, nítido), faixa = arquivo 9:16.
+/// Os arquivos são gravados na orientação do quadro e recebem a rotação certa nos metadados.
 struct CropLayout {
+    /// Tamanho do quadro em pé (ex.: 2160x3840).
     let bufferSize: CGSize
-
-    /// Tamanho gravado (orientação do sensor) de cada arquivo.
-    /// O 9:16 é gravado "deitado" (ex.: 1920x1080) e aparece em pé (1080x1920) por causa da rotação.
-    static func storedSize(vertical: Bool, resolution: OutputResolution) -> CGSize {
-        let long = CGFloat(resolution.longSide), short = CGFloat(resolution.shortSide)
-        return vertical ? CGSize(width: long, height: short) : CGSize(width: short, height: long)
-    }
 
     static func even(_ value: CGFloat) -> CGFloat {
         CGFloat(Int(value) & ~1)
@@ -39,60 +30,73 @@ struct CropLayout {
         }
     }
 
-    /// Recorte do vídeo 9:16 (no buffer: 16:9), centralizado.
-    func verticalRect() -> CGRect {
-        let s = Self.fit(aspect: 16.0 / 9.0, in: bufferSize)
+    /// Quadro 9:16 centralizado (coordenadas do buffer, origem no topo à esquerda).
+    func frameRect() -> CGRect {
+        let s = Self.fit(aspect: 9.0 / 16.0, in: bufferSize)
         return CGRect(x: Self.even((bufferSize.width - s.width) / 2),
                       y: Self.even((bufferSize.height - s.height) / 2),
                       width: s.width, height: s.height)
     }
 
-    /// Recorte do vídeo 16:9 (no buffer: 9:16). `pan` de 0 (topo da tela) a 1 (base da tela).
-    func horizontalRect(pan: CGFloat) -> CGRect {
-        let s = Self.fit(aspect: 9.0 / 16.0, in: bufferSize)
+    /// Faixa 16:9. `pan` de 0 (topo) a 1 (base).
+    func bandRect(pan: CGFloat) -> CGRect {
+        let s = Self.fit(aspect: 16.0 / 9.0, in: bufferSize)
         let p = min(max(pan, 0), 1)
-        return CGRect(x: Self.even((bufferSize.width - s.width) * p),
-                      y: Self.even((bufferSize.height - s.height) / 2),
+        return CGRect(x: Self.even((bufferSize.width - s.width) / 2),
+                      y: Self.even((bufferSize.height - s.height) * p),
                       width: s.width, height: s.height)
     }
 
-    /// Converte um retângulo do buffer para coordenadas normalizadas (0...1) da tela em pé.
+    /// Retângulo do buffer em coordenadas normalizadas (0...1) da tela.
     func displayRect(for r: CGRect) -> CGRect {
         let W = bufferSize.width, H = bufferSize.height
         guard W > 0, H > 0 else { return .zero }
-        return CGRect(x: 1 - r.maxY / H,
-                      y: r.minX / W,
-                      width: r.height / H,
-                      height: r.width / W)
+        return CGRect(x: r.minX / W, y: r.minY / H, width: r.width / W, height: r.height / H)
     }
 
-    /// Proporção (largura/altura) do preview com o celular em pé.
+    /// Proporção (largura/altura) do preview.
     var displayAspect: CGFloat {
-        guard bufferSize.width > 0 else { return 9.0 / 16.0 }
-        return bufferSize.height / bufferSize.width
+        guard bufferSize.height > 0 else { return 9.0 / 16.0 }
+        return bufferSize.width / bufferSize.height
     }
 
-    /// Converte a posição vertical (0...1) do dedo no preview em `pan` do recorte 16:9.
+    /// Posição vertical (0...1) do dedo no preview → `pan` da faixa.
     func pan(forDisplayCenterY y: CGFloat) -> CGFloat {
-        let h = displayRect(for: horizontalRect(pan: 0.5)).height
+        let h = displayRect(for: bandRect(pan: 0.5)).height
         guard h < 0.999 else { return 0.5 }
         return min(max((y - h / 2) / (1 - h), 0), 1)
     }
 
-    /// Converte um toque na tela (0...1) em ponto de interesse da câmera (espaço do sensor).
-    func devicePoint(forDisplayPoint p: CGPoint, mirrored: Bool = false) -> CGPoint {
-        let x = mirrored ? 1 - p.x : p.x
-        return CGPoint(x: p.y, y: 1 - x)
+    /// Tamanho gravado de cada recorte, sem inventar nitidez:
+    /// o quadro usa a resolução escolhida; a faixa usa no máximo os pixels que realmente tem.
+    func storedFrameSize(_ resolution: OutputResolution) -> CGSize {
+        let r = frameRect()
+        let short = CGFloat(Self.honestShortSide(real: r.width, wanted: resolution.shortSide))
+        return CGSize(width: short, height: Self.even(short * 16 / 9))
     }
 
-    /// Pixels reais do sensor usados em cada recorte, na orientação da cena (largura x altura).
-    var verticalSourceText: String {
-        let r = verticalRect()
-        return "\(Int(r.height))×\(Int(r.width))"
+    func storedBandSize(_ resolution: OutputResolution) -> CGSize {
+        let r = bandRect(pan: 0.5)
+        let short = CGFloat(Self.honestShortSide(real: r.height, wanted: resolution.shortSide))
+        return CGSize(width: Self.even(short * 16 / 9), height: short)
     }
 
-    var horizontalSourceText: String {
-        let r = horizontalRect(pan: 0.5)
-        return "\(Int(r.height))×\(Int(r.width))"
+    /// Maior entre 2160/1440/1080 que não passe do pedido nem (muito) dos pixels reais.
+    static func honestShortSide(real: CGFloat, wanted: Int) -> Int {
+        for candidate in [2160, 1440, 1080] where candidate <= wanted {
+            if CGFloat(candidate) <= real * 1.05 { return candidate }
+        }
+        return 1080
+    }
+
+    /// Pixels reais (largura x altura em pé) de cada recorte.
+    var frameSourceText: String {
+        let r = frameRect()
+        return "\(Int(r.width))×\(Int(r.height))"
+    }
+
+    var bandSourceText: String {
+        let r = bandRect(pan: 0.5)
+        return "\(Int(r.width))×\(Int(r.height))"
     }
 }
