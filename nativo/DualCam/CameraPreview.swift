@@ -16,6 +16,7 @@ struct CameraPreview: UIViewRepresentable {
         view.previewLayer.session = engine.session
         view.previewLayer.videoGravity = .resizeAspectFill
         engine.previewLayer = view.previewLayer
+        view.engine = engine
         view.installCaptureButtons { context.coordinator.fire() }
         return view
     }
@@ -44,6 +45,7 @@ final class PreviewUIView: UIView {
     }
 
     private var observation: NSKeyValueObservation?
+    weak var engine: CameraEngine?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -60,12 +62,10 @@ final class PreviewUIView: UIView {
         applyRotation()
     }
 
-    /// Preview sempre em pé; a frontal aparece espelhada (como um espelho, igual ao app Câmera).
+    /// Preview sempre em pé, no ângulo que a Apple calcula para a câmera em uso;
+    /// a frontal aparece espelhada (como um espelho, igual ao app Câmera).
     func applyRotation() {
-        guard let connection = previewLayer.connection else { return }
-        if connection.isVideoRotationAngleSupported(90), connection.videoRotationAngle != 90 {
-            connection.videoRotationAngle = 90
-        }
+        engine?.applyPreviewRotation()
     }
 
     /// Botões de volume / botão Câmera disparam a gravação (iOS 17.2+).

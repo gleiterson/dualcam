@@ -130,6 +130,54 @@ final class CameraEngine: NSObject, ObservableObject {
     private var currentStopLabel = "1"            // só no sessionQueue
     weak var previewLayer: AVCaptureVideoPreviewLayer?
 
+    // MARK: Rotação "em pé" por câmera
+    // Cada câmera tem o sensor montado de um jeito (a frontal do iPhone 17 é quadrada e
+    // diferente das antigas). Em vez de supor 90°, o coordenador de rotação da Apple diz
+    // o ângulo certo para cada câmera; preview e quadros usam o mesmo valor.
+    private(set) var portraitAngleMain: CGFloat = 90
+    private var portraitAngle: CGFloat = 90                 // cópia no sessionQueue
+    private var rotationCoordinator: AVCaptureDevice.RotationCoordinator?
+    private var rotationObservation: NSKeyValueObservation?
+    private var warnedLandscapeBuffer = false
+
+    private func setupRotation(for camera: AVCaptureDevice?) {
+        guard let camera else { return }
+        guard let layer = previewLayer else {
+            // Visor ainda não montado: tenta de novo em seguida.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { self.setupRotation(for: camera) }
+            return
+        }
+        let coordinator = AVCaptureDevice.RotationCoordinator(device: camera, previewLayer: layer)
+        rotationCoordinator = coordinator
+        rotationObservation = coordinator.observe(\.videoRotationAngleForHorizonLevelPreview,
+                                                  options: [.initial, .new]) { [weak self] c, _ in
+            let angle = c.videoRotationAngleForHorizonLevelPreview
+            DispatchQueue.main.async { self?.applyPortraitAngle(angle, camera: camera) }
+        }
+    }
+
+    private func applyPortraitAngle(_ angle: CGFloat, camera: AVCaptureDevice) {
+        portraitAngleMain = angle
+        applyPreviewRotation()
+        let previewAngle = Int(previewLayer?.connection?.videoRotationAngle ?? -1)
+        sessionQueue.async {
+            self.portraitAngle = angle
+            if let problem = ObjCCatch.run(self.applyOutputOrientation) { log("Aviso (orientação): \(problem)") }
+            let conn = self.videoOutput.connection(with: .video)
+            log("Rotação \(camera.localizedName): \(Int(angle))° • quadros \(Int(conn?.videoRotationAngle ?? -1))° • preview \(previewAngle)°")
+        }
+    }
+
+    /// Aplica o ângulo "em pé" no preview (chamado também quando a conexão do preview muda).
+    func applyPreviewRotation() {
+        guard let connection = previewLayer?.connection else { return }
+        let angle = portraitAngleMain
+        if connection.isVideoRotationAngleSupported(angle), connection.videoRotationAngle != angle {
+            connection.videoRotationAngle = angle
+        }
+    }
+
+
     private let ciContext = CIContext(options: [.cacheIntermediates: false])
     private let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
 
@@ -310,7 +358,11 @@ final class CameraEngine: NSObject, ObservableObject {
             self.awaitingFreshFrame = true
             self.framesAfterSwitch = 0
         }
-        DispatchQueue.main.async { self.configVersion += 1 }
+        let camera = device
+        DispatchQueue.main.async {
+            self.configVersion += 1
+            self.setupRotation(for: camera)
+        }
     }
 
     private var positionStorage: AVCaptureDevice.Position = .back
@@ -408,7 +460,12 @@ final class CameraEngine: NSObject, ObservableObject {
     /// Quadros sempre em pé e sem espelho; a rotação final de cada arquivo vai nos metadados.
     private func applyOutputOrientation() {
         guard let connection = videoOutput.connection(with: .video) else { return }
-        if connection.isVideoRotationAngleSupported(90) { connection.videoRotationAngle = 90 }
+        let angle = portraitAngle
+        if connection.isVideoRotationAngleSupported(angle) {
+            connection.videoRotationAngle = angle
+        } else {
+            log("Aviso: a câmera não aceita girar \(Int(angle))°; o app gira a imagem sozinho")
+        }
         if connection.isVideoMirroringSupported {
             connection.automaticallyAdjustsVideoMirroring = false
             connection.isVideoMirrored = false
@@ -1093,7 +1150,18 @@ final class CameraEngine: NSObject, ObservableObject {
         guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         frameCounter += 1
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
-        let size = CGSize(width: CVPixelBufferGetWidth(pixelBuffer), height: CVPixelBufferGetHeight(pixelBuffer))
+        var image = CIImage(cvPixelBuffer: pixelBuffer)
+        // Segurança: o app trabalha sempre com o quadro em pé. Se a câmera mandar deitado
+        // (ângulo ainda não aplicado ou não suportado), o próprio app gira.
+        if image.extent.width > image.extent.height {
+            image = image.oriented(.right)
+            image = image.transformed(by: CGAffineTransform(translationX: -image.extent.minX, y: -image.extent.minY))
+            if !warnedLandscapeBuffer {
+                warnedLandscapeBuffer = true
+                log("Aviso: quadro chegou deitado; girando no app")
+            }
+        }
+        let size = image.extent.size
         if size != lastBufferSize {
             lastBufferSize = size
             log("Quadro: \(Int(size.width))x\(Int(size.height))")
@@ -1108,8 +1176,6 @@ final class CameraEngine: NSObject, ObservableObject {
         let photo = photoRequest
         photoRequest = nil
         lock.unlock()
-
-        let image = CIImage(cvPixelBuffer: pixelBuffer)
 
         // Troca de câmera pedida: congela este quadro e libera a troca.
         lock.lock(); let pendingSwitch = switchWork != nil; lock.unlock()
