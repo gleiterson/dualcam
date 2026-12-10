@@ -57,13 +57,13 @@ struct ViewfinderOverlay: View {
                     frameBox(fRect, in: size, color: isRecording ? .dcRec : .dcAmber, lineWidth: 3)
                     chip(frameLabel, color: .dcAmber)
                         .followsDevice(orientation)
-                        .position(frameChipPosition(fRect))
+                        .position(frameChipPosition(fRect, in: size))
                 }
                 if showBand {
                     frameBox(bRect, in: size, color: .dcCyan, lineWidth: 2.5)
                     chip(bandLabel, color: .dcCyan)
                         .followsDevice(orientation)
-                        .position(bandChipPosition(bRect))
+                        .position(bandChipPosition(bRect, frame: showFrame ? fRect : nil, in: size))
                     if !bandLocked {
                         bandHandle
                             .position(x: bRect.midX, y: bRect.maxY)
@@ -134,20 +134,33 @@ struct ViewfinderOverlay: View {
 
     /// Etiqueta do quadro: no canto que fica "em cima à esquerda" para quem segura o celular,
     /// abaixo da barra de cima, longe dos modos e do botão de gravar.
-    private func frameChipPosition(_ r: CGRect) -> CGPoint {
+    /// Deitado, as duas etiquetas ficam na borda esquerda da tela, encostadas na moldura
+    /// (a direita tem os atalhos EV/WB/PRO e a miniatura).
+    private static let edgeInset: CGFloat = 13
+
+    private func frameChipPosition(_ r: CGRect, in size: CGSize) -> CGPoint {
         switch orientation {
         case .portrait: return CGPoint(x: r.minX + 62, y: r.minY + 74)
-        case .landscapeLeft: return CGPoint(x: r.maxX - 74, y: r.minY + 120)
-        case .landscapeRight: return CGPoint(x: r.minX + 74, y: r.maxY - 220)
         case .upsideDown: return CGPoint(x: r.maxX - 62, y: r.maxY - 220)
+        case .landscapeLeft: return CGPoint(x: r.minX + Self.edgeInset, y: r.minY + 150)
+        case .landscapeRight: return CGPoint(x: r.minX + Self.edgeInset, y: r.maxY - 270)
         }
     }
 
-    private func bandChipPosition(_ r: CGRect) -> CGPoint {
+    private func bandChipPosition(_ r: CGRect, frame: CGRect?, in size: CGSize) -> CGPoint {
         switch orientation {
         case .portrait, .upsideDown: return CGPoint(x: r.minX + 62, y: r.minY + 16)
-        case .landscapeLeft: return CGPoint(x: r.maxX - 16, y: r.midY)
-        case .landscapeRight: return CGPoint(x: r.minX + 16, y: r.midY)
+        case .landscapeLeft, .landscapeRight:
+            var y = r.midY
+            // Não deixa a etiqueta azul em cima da amarela quando a faixa vai para a ponta.
+            if let frame {
+                let other = frameChipPosition(frame, in: size).y
+                if abs(y - other) < 130 {
+                    let below = other + 130, above = other - 130
+                    y = (below <= r.maxY - 50) ? below : max(above, r.minY + 50)
+                }
+            }
+            return CGPoint(x: r.minX + Self.edgeInset, y: y)
         }
     }
 

@@ -2,7 +2,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @ObservedObject var store: SettingsStore
-    @ObservedObject var engine: CameraEngine
+    let engine: CameraEngine
     @ObservedObject var purchases: Purchases
     @State private var showPaywall = false
     @State private var redeemCode = false

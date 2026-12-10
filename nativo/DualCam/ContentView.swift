@@ -200,9 +200,6 @@ struct ContentView: View {
                         HistogramView(bins: engine.histogram)
                     }
                     Spacer()
-                    if showMini, let mini = engine.miniPreview {
-                        miniPreview(mini)
-                    }
                 }
                 Spacer()
                 if showHint {
@@ -224,6 +221,13 @@ struct ContentView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
                     .padding(.trailing, 10)
                     .padding(.bottom, 150)
+            }
+
+            if showMini {
+                LiveMini(feed: engine.mini,
+                         landscape: cropOrientation.isLandscape,
+                         mirrored: engine.position == .front,
+                         area: CGSize(width: width, height: height))
             }
         }
         .frame(width: width, height: height)
@@ -324,22 +328,6 @@ struct ContentView: View {
         .glass()
     }
 
-    private func miniPreview(_ image: CGImage) -> some View {
-        let aspect = CGFloat(image.width) / CGFloat(max(image.height, 1))
-        return VStack(alignment: .trailing, spacing: 4) {
-            Image(decorative: image, scale: 1)
-                .resizable()
-                .aspectRatio(aspect, contentMode: .fit)
-                .frame(width: 128)
-                .scaleEffect(x: engine.position == .front ? -1 : 1, y: 1)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.dcCyan, lineWidth: 1.5))
-            Text(cropOrientation.isLandscape ? "saída 9:16 ao vivo" : "saída 16:9 ao vivo")
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(Color.white.opacity(0.8))
-        }
-    }
-
     private var shortcuts: some View {
         VStack(spacing: 10) {
             ShortcutTile(title: "EV", value: String(format: "%+.1f", engine.manual.ev), active: engine.manual.ev != 0) {
@@ -380,8 +368,8 @@ struct ContentView: View {
         VStack(spacing: 14) {
             if !showPro {
                 if engine.caps.zoomStops.count > 1 {
-                    ZoomPills(stops: engine.caps.zoomStops, multiplier: engine.zoomMultiplier) { engine.setZoom($0) }
-                        .followsDevice(iconOrientation)
+                    ZoomPills(stops: engine.caps.zoomStops, multiplier: engine.zoomMultiplier,
+                              orientation: iconOrientation) { engine.setZoom($0) }
                 }
                 if !engine.isRecording {
                     ModePicker(mode: settings.mode, locked: purchases.lockedModes) { m in

@@ -2,6 +2,11 @@ import AVFoundation
 import CoreImage
 import Photos
 import UIKit
+import QuartzCore
+
+final class MiniFeed: ObservableObject {
+    @Published var image: CGImage?
+}
 
 // MARK: - Tipos publicados para a interface
 
@@ -93,7 +98,8 @@ final class CameraEngine: NSObject, ObservableObject {
     @Published var thermal = "Normal"
     @Published var histogram: [Float] = []
     @Published var zebraImage: CGImage?
-    @Published var miniPreview: CGImage?
+    /// Miniatura ao vivo do outro formato. Fica num objeto próprio para não redesenhar a tela inteira.
+    let mini = MiniFeed()
     /// Hora de pedir avaliação (a tela chama o requestReview do SwiftUI).
     @Published var wantsReview = false
     @Published var lastThumbnail: UIImage?
@@ -189,6 +195,8 @@ final class CameraEngine: NSObject, ObservableObject {
     private var wantZebra = false
     private var wantHistogram = false
     private var wantMini = false
+    private var miniBusy = false
+    private var lastMiniTime: CFTimeInterval = 0
     private var photoRequest: (mode: CaptureMode, orientation: HoldOrientation)?
     private var switchWork: (() -> Void)?          // roda no sessionQueue depois de congelar o quadro
     private var switchToken = 0
@@ -273,7 +281,7 @@ final class CameraEngine: NSObject, ObservableObject {
     private func setMini(_ s: CaptureSettings) {
         let on = s.liveMini && s.mode == .dual
         lock.lock(); wantMini = on; lock.unlock()
-        if !on && !isRecording { miniPreview = nil }
+        if !on && !isRecording { mini.image = nil }
     }
 
     private func setAnalysis(zebra: Bool, histogram: Bool) {
@@ -1035,7 +1043,7 @@ final class CameraEngine: NSObject, ObservableObject {
                 DispatchQueue.main.async {
                     self.isBusy = false
                     self.isRecording = false
-                    self.miniPreview = nil
+                    self.mini.image = nil
                     self.flash("Nada foi gravado (veja os logs)")
                 }
                 return
@@ -1062,7 +1070,7 @@ final class CameraEngine: NSObject, ObservableObject {
                 DispatchQueue.main.async {
                     self.isBusy = false
                     self.isRecording = false
-                    self.miniPreview = nil
+                    self.mini.image = nil
                 }
                 self.finish(items: items, settings: settings, date: date)
             }
@@ -1217,7 +1225,7 @@ final class CameraEngine: NSObject, ObservableObject {
             analyze(image, zebra: zebra, histogram: histo)
         }
 
-        if !recordingActive && mini && frameCounter % 3 == 0 {
+        if !recordingActive && mini {
             makeMiniPreview(image, crop: layout.bandRect(pan: currentPan))
         }
 
@@ -1245,7 +1253,7 @@ final class CameraEngine: NSObject, ObservableObject {
         if let f = writerFrame { render(image, crop: layout.frameRect(), into: f, at: pts, mirror: plan.mirror) }
         let band = layout.bandRect(pan: currentPan)
         if let b = writerBand { render(image, crop: band, into: b, at: pts, mirror: plan.mirror) }
-        if plan.recordFrame && plan.recordBand && frameCounter % 3 == 0 { makeMiniPreview(image, crop: band) }
+        if plan.recordFrame && plan.recordBand { makeMiniPreview(image, crop: band) }
 
         let second = Int(CMTimeGetSeconds(CMTimeSubtract(pts, startTime)))
         if second != lastLoggedSecond {
@@ -1296,12 +1304,25 @@ final class CameraEngine: NSObject, ObservableObject {
 
     /// Miniatura ao vivo da faixa (do jeito que aparece no visor).
     private func makeMiniPreview(_ image: CIImage, crop r: CGRect) {
+        // No máximo ~15 por segundo e nunca mais de uma esperando a tela: sem atraso acumulado.
+        let now = CACurrentMediaTime()
+        lock.lock()
+        let skip = miniBusy || now - lastMiniTime < 1.0 / 15
+        if !skip { miniBusy = true; lastMiniTime = now }
+        lock.unlock()
+        if skip { return }
         let ciRect = CGRect(x: r.minX, y: image.extent.height - r.maxY, width: r.width, height: r.height)
         var small = image.cropped(to: ciRect)
         let scale = 240.0 / max(small.extent.width, small.extent.height, 1)
         small = small.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-        guard let cg = ciContext.createCGImage(small, from: small.extent) else { return }
-        DispatchQueue.main.async { self.miniPreview = cg }
+        guard let cg = ciContext.createCGImage(small, from: small.extent) else {
+            lock.lock(); miniBusy = false; lock.unlock()
+            return
+        }
+        DispatchQueue.main.async {
+            self.mini.image = cg
+            self.lock.lock(); self.miniBusy = false; self.lock.unlock()
+        }
     }
 
     private func analyze(_ image: CIImage, zebra: Bool, histogram: Bool) {

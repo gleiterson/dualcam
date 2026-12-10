@@ -74,7 +74,13 @@ struct ZoomPills: View {
     let stops: [ZoomStop]
     /// Zoom atual em "x" (0.5, 1, 2, 3.4...), como no app Câmera.
     let multiplier: CGFloat
+    var orientation: HoldOrientation = .portrait
     let onSelect: (ZoomStop) -> Void
+
+    /// Deitado, a fileira vira uma coluna para quem segura: o maior zoom fica em cima.
+    private var ordered: [ZoomStop] {
+        orientation == .landscapeRight || orientation == .upsideDown ? stops.reversed() : stops
+    }
 
     /// O botão aceso é o maior que não passa do zoom atual; ele mostra o valor real (ex.: 3.4×).
     private var activeLabel: String? {
@@ -89,7 +95,7 @@ struct ZoomPills: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            ForEach(stops) { stop in
+            ForEach(ordered) { stop in
                 let on = stop.label == activeLabel
                 Button {
                     onSelect(stop)
@@ -98,6 +104,7 @@ struct ZoomPills: View {
                         .font(.system(size: on ? 13 : 12, weight: .bold))
                         .monospacedDigit()
                         .foregroundStyle(on ? Color.dcFocus : Color.white)
+                        .followsDevice(orientation)
                         .frame(width: on ? 42 : 32, height: on ? 42 : 32)
                         .background(Circle().fill(Color.black.opacity(0.55)))
                         .frame(width: 44, height: 44)          // área de toque maior
