@@ -92,7 +92,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Depois de gravar")
                 } footer: {
-                    Text("Tudo é salvo no álbum FlowTake do app Fotos. Toque na miniatura (canto de baixo) para ver as gravações.")
+                    Text("Tudo é salvo no álbum FlowTake do app Fotos. Toque no botão da galeria (embaixo, à esquerda) para ver as gravações.")
                 }
 
                 Section {
@@ -184,7 +184,7 @@ struct SettingsView: View {
             text += " \"Mais nítido (4:3)\" dá mais detalhe ao recorte."
         }
         if store.value.sensor == .full4x3 && store.value.fps > 30 {
-            text += " O modo 4:3 pode não existir a 60 qps: o app usa o melhor disponível."
+            text += " O modo 4:3 pode não existir acima de 30 qps: o app usa o melhor disponível."
         }
         if store.value.fps >= 50 && r == .p4k {
             text += " 4K a \(store.value.fps) qps em dois arquivos é pesado: pode perder quadros e esquentar."

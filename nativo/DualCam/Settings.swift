@@ -54,8 +54,8 @@ enum StabilizationChoice: String, CaseIterable, Identifiable, Codable {
         switch self {
         case .off: return "Sem estabilização: imagem inteira, sem recorte extra."
         case .standard: return "Suaviza tremores leves com pouco recorte."
-        case .cinematic: return "Mais suave para andar filmando; recorta um pouco mais. A miniatura ao vivo fica um pouco atrasada."
-        case .cinematicExtended: return "A mais forte do iPhone, para caminhar e correr; recorta mais. A miniatura ao vivo fica cerca de 1 s atrasada."
+        case .cinematic: return "Mais suave para andar filmando; recorta um pouco mais."
+        case .cinematicExtended: return "A mais forte do iPhone, para caminhar e correr; recorta mais."
         }
     }
 }
