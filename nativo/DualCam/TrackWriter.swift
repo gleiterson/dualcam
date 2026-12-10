@@ -20,13 +20,14 @@ final class TrackWriter {
          bitrate: Int,
          frameRate: Int,
          transform: CGAffineTransform,
-         audioSettings: [String: Any]?) throws {
+         audioSettings: [String: Any]?,
+         fileType: AVFileType = .mp4) throws {
         self.name = name
         self.url = url
         self.storedSize = storedSize
 
         try? FileManager.default.removeItem(at: url)
-        writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+        writer = try AVAssetWriter(outputURL: url, fileType: fileType)
 
         var compression: [String: Any] = [
             AVVideoAverageBitRateKey: bitrate,

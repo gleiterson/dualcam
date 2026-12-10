@@ -49,7 +49,7 @@ struct MediaViewer: View {
         NavigationStack {
             ZStack {
                 Color.black.ignoresSafeArea()
-                if url.pathExtension.lowercased() == "mp4" {
+                if ["mp4", "mov"].contains(url.pathExtension.lowercased()) {
                     VideoPlayer(player: player)
                         .onAppear {
                             let p = AVPlayer(url: url)

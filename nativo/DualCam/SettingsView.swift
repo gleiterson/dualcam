@@ -23,20 +23,39 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Quadros por segundo")
                         Picker("Quadros por segundo", selection: $store.value.fps) {
-                            Text("24").tag(24)
-                            Text("30").tag(30)
-                            Text("60").tag(60)
+                            ForEach([24, 25, 30, 50, 60], id: \.self) { Text("\($0)").tag($0) }
                         }
                         .pickerStyle(.segmented)
                         .labelsHidden()
+                    }
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Qualidade")
+                        Picker("Qualidade", selection: $store.value.quality) {
+                            ForEach(QualityChoice.allCases) { Text($0.rawValue).tag($0) }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        Text(storageNote)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
                     }
 
                     Picker("Codec", selection: $store.value.codec) {
                         ForEach(CodecChoice.allCases) { Text($0.rawValue).tag($0) }
                     }
 
-                    Picker("Estabilização", selection: $store.value.stabilization) {
-                        ForEach(StabilizationChoice.allCases) { Text($0.rawValue).tag($0) }
+                    Picker("Formato do arquivo", selection: $store.value.fileFormat) {
+                        ForEach(FileFormat.allCases) { Text($0.rawValue).tag($0) }
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Picker("Estabilização", selection: $store.value.stabilization) {
+                            ForEach(StabilizationChoice.allCases) { Text($0.rawValue).tag($0) }
+                        }
+                        Text(store.value.stabilization.note)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
                     }
 
                     Picker("Nitidez do recorte", selection: $store.value.sensor) {
@@ -53,8 +72,11 @@ struct SettingsView: View {
                     Toggle("Nível", isOn: $store.value.level)
                     Toggle("Zebra (áreas estouradas)", isOn: $store.value.zebra)
                     Toggle("Histograma", isOn: $store.value.histogram)
+                    Toggle("Miniatura do outro formato no Dual", isOn: $store.value.liveMini)
                 } header: {
                     Text("Ajudas no visor")
+                } footer: {
+                    Text("A miniatura mostra ao vivo o 16:9 (ou o 9:16, com o celular deitado) enquanto você enquadra no modo Dual.")
                 }
 
                 Section {
@@ -100,8 +122,22 @@ struct SettingsView: View {
                     .font(.footnote.weight(.semibold))
                 }
 
-                Section("Diagnóstico") {
+                Section {
+                    Link(destination: AppLinks.reportURL()) {
+                        Label("Reportar problema", systemImage: "ladybug")
+                    }
+                    Link(destination: AppLinks.reviewURL) {
+                        Label("Avaliar o FlowTake", systemImage: "star")
+                    }
+                    ShareLink(item: AppLinks.storeURL,
+                              message: Text("FlowTake: grave uma vez e saia com o vídeo 9:16 e o 16:9.")) {
+                        Label("Compartilhar o FlowTake", systemImage: "square.and.arrow.up")
+                    }
                     Button("Logs de diagnóstico") { showLogs = true }
+                } header: {
+                    Text("Ajuda")
+                } footer: {
+                    Text("Reportar problema abre um e-mail para o suporte com a versão do app, o modelo do iPhone e os últimos registros do app. Você vê tudo antes de enviar.")
                 }
 
                 Section {
@@ -133,6 +169,17 @@ struct SettingsView: View {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
     }
 
+    private var storageNote: String {
+        let s = store.value
+        let mb = s.megabytesPerMinute(frame: layout.storedFrameSize(s.resolution), band: layout.storedBandSize(s.resolution))
+        var text = "\(s.quality.note) ~\(mb) MB/min"
+        if s.mode == .dual { text += " (os dois arquivos)" }
+        if let minutes = engine.remainingMinutes(settings: s) {
+            text += minutes > 600 ? " · mais de 10 h livres" : " · ~\(minutes) min livres"
+        }
+        return text
+    }
+
     private var qualityNote: String {
         let r = store.value.resolution
         let frame = layout.storedFrameSize(r)
@@ -147,8 +194,11 @@ struct SettingsView: View {
         if store.value.sensor == .full4x3 && store.value.fps > 30 {
             text += " O modo 4:3 pode não existir a 60 qps: o app usa o melhor disponível."
         }
-        if store.value.fps == 60 && r == .p4k {
-            text += " 4K a 60 qps em dois arquivos é pesado: pode perder quadros e esquentar."
+        if store.value.fps >= 50 && r == .p4k {
+            text += " 4K a \(store.value.fps) qps em dois arquivos é pesado: pode perder quadros e esquentar."
+        }
+        if store.value.fps == 25 || store.value.fps == 50 {
+            text += " 25 e 50 qps evitam a cintilação de lâmpadas em redes de 50 Hz; no Brasil a rede é 60 Hz, então prefira 30 ou 60 se a luz piscar."
         }
         return text
     }

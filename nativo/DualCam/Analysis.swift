@@ -46,7 +46,7 @@ enum FrameAnalyzer {
 
 enum Thumbnails {
     static func make(for url: URL, maxSide: CGFloat) -> UIImage? {
-        if url.pathExtension.lowercased() == "mp4" {
+        if ["mp4", "mov"].contains(url.pathExtension.lowercased()) {
             let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
             generator.appliesPreferredTrackTransform = true
             generator.maximumSize = CGSize(width: maxSide, height: maxSide)

@@ -38,6 +38,7 @@ enum StabilizationChoice: String, CaseIterable, Identifiable, Codable {
     case off = "Desligada"
     case standard = "Padrão"
     case cinematic = "Cinemática"
+    case cinematicExtended = "Cinemática+"
     var id: String { rawValue }
 
     var avMode: AVCaptureVideoStabilizationMode {
@@ -45,8 +46,51 @@ enum StabilizationChoice: String, CaseIterable, Identifiable, Codable {
         case .off: return .off
         case .standard: return .standard
         case .cinematic: return .cinematic
+        case .cinematicExtended: return .cinematicExtended
         }
     }
+
+    var note: String {
+        switch self {
+        case .off: return "Sem estabilização: imagem inteira, sem recorte extra."
+        case .standard: return "Suaviza tremores leves com pouco recorte."
+        case .cinematic: return "Mais suave para andar filmando; recorta um pouco mais."
+        case .cinematicExtended: return "A mais forte do iPhone, para caminhar e correr; recorta mais."
+        }
+    }
+}
+
+/// Qualidade (taxa de bits) do vídeo. O valor bruto fica salvo nos ajustes: não mudar.
+enum QualityChoice: String, CaseIterable, Identifiable, Codable {
+    case low = "Baixo"
+    case medium = "Médio"
+    case high = "Alto"
+    var id: String { rawValue }
+
+    var factor: Double {
+        switch self {
+        case .low: return 0.6
+        case .medium: return 1.0
+        case .high: return 1.6
+        }
+    }
+
+    var note: String {
+        switch self {
+        case .low: return "Arquivos menores, bom para redes sociais."
+        case .medium: return "Equilibrado entre qualidade e espaço."
+        case .high: return "Mais detalhe para editar; arquivos bem maiores."
+        }
+    }
+}
+
+enum FileFormat: String, CaseIterable, Identifiable, Codable {
+    case mp4 = "MP4"
+    case mov = "MOV"
+    var id: String { rawValue }
+
+    var fileType: AVFileType { self == .mov ? .mov : .mp4 }
+    var fileExtension: String { self == .mov ? "mov" : "mp4" }
 }
 
 enum CaptureMode: String, CaseIterable, Identifiable, Codable {
@@ -69,6 +113,9 @@ struct CaptureSettings: Codable, Equatable {
     var fps: Int = 30
     var codec: CodecChoice = .hevc
     var stabilization: StabilizationChoice = .standard
+    var quality: QualityChoice = .medium
+    var fileFormat: FileFormat = .mp4
+    var liveMini = true
     var microphone = true
     var grid = true
     var level = true
@@ -91,6 +138,9 @@ struct CaptureSettings: Codable, Equatable {
         fps = (try? c.decodeIfPresent(Int.self, forKey: .fps)) ?? d.fps
         codec = (try? c.decodeIfPresent(CodecChoice.self, forKey: .codec)) ?? d.codec
         stabilization = (try? c.decodeIfPresent(StabilizationChoice.self, forKey: .stabilization)) ?? d.stabilization
+        quality = (try? c.decodeIfPresent(QualityChoice.self, forKey: .quality)) ?? d.quality
+        fileFormat = (try? c.decodeIfPresent(FileFormat.self, forKey: .fileFormat)) ?? d.fileFormat
+        liveMini = (try? c.decodeIfPresent(Bool.self, forKey: .liveMini)) ?? d.liveMini
         microphone = (try? c.decodeIfPresent(Bool.self, forKey: .microphone)) ?? d.microphone
         grid = (try? c.decodeIfPresent(Bool.self, forKey: .grid)) ?? d.grid
         level = (try? c.decodeIfPresent(Bool.self, forKey: .level)) ?? d.level
@@ -107,7 +157,15 @@ struct CaptureSettings: Codable, Equatable {
         let base: Double = codec == .hevc ? 11_000_000 : 16_000_000   // 1080p30
         let pixels = Double(size.width * size.height) / (1920.0 * 1080.0)
         let fpsFactor = Double(fps) / 30.0
-        return Int(min(max(base * pixels * fpsFactor, 4_000_000), 100_000_000))
+        return Int(min(max(base * pixels * fpsFactor * quality.factor, 3_000_000), 160_000_000))
+    }
+
+    /// Megabytes por minuto somando os arquivos que este modo grava.
+    func megabytesPerMinute(frame: CGSize, band: CGSize) -> Int {
+        var bits = 0
+        if mode.recordsVertical { bits += bitrate(for: frame) }
+        if mode.recordsHorizontal { bits += bitrate(for: band) }
+        return Int(Double(bits) / 8 * 60 * 1.05 / 1_000_000)
     }
 
     var summary: String {

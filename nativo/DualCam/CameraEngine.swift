@@ -94,6 +94,8 @@ final class CameraEngine: NSObject, ObservableObject {
     @Published var histogram: [Float] = []
     @Published var zebraImage: CGImage?
     @Published var miniPreview: CGImage?
+    /// Hora de pedir avaliação (a tela chama o requestReview do SwiftUI).
+    @Published var wantsReview = false
     @Published var lastThumbnail: UIImage?
     @Published var review: ReviewData?
     @Published var droppedFrames = 0
@@ -186,6 +188,7 @@ final class CameraEngine: NSObject, ObservableObject {
     private var panValue: CGFloat = 0.5
     private var wantZebra = false
     private var wantHistogram = false
+    private var wantMini = false
     private var photoRequest: (mode: CaptureMode, orientation: HoldOrientation)?
     private var switchWork: (() -> Void)?          // roda no sessionQueue depois de congelar o quadro
     private var switchToken = 0
@@ -214,6 +217,7 @@ final class CameraEngine: NSObject, ObservableObject {
         uiSettings = settings
         pan = CGFloat(settings.lastPan)
         setAnalysis(zebra: settings.zebra, histogram: settings.histogram)
+        setMini(settings)
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
         log("FlowTake \(version) • \(UIDevice.current.model) • iOS \(UIDevice.current.systemVersion)")
         let videoOK = await AVCaptureDevice.requestAccess(for: .video)
@@ -244,6 +248,7 @@ final class CameraEngine: NSObject, ObservableObject {
         let old = uiSettings
         uiSettings = new
         setAnalysis(zebra: new.zebra, histogram: new.histogram)
+        setMini(new)
         guard isStarted else { return }
         if old.manualLens != new.manualLens {
             // Básico ↔ Pro troca a câmera usada: transição com o quadro congelado.
@@ -263,6 +268,12 @@ final class CameraEngine: NSObject, ObservableObject {
             self.config = new
             if needsReconfig { self.reconfigure() }
         }
+    }
+
+    private func setMini(_ s: CaptureSettings) {
+        let on = s.liveMini && s.mode == .dual
+        lock.lock(); wantMini = on; lock.unlock()
+        if !on && !isRecording { miniPreview = nil }
     }
 
     private func setAnalysis(zebra: Bool, histogram: Bool) {
@@ -450,8 +461,10 @@ final class CameraEngine: NSObject, ObservableObject {
         }
         var mode = config.stabilization.avMode
         if let format = device?.activeFormat, !format.isVideoStabilizationModeSupported(mode) {
-            log("Estabilização \(config.stabilization.rawValue) não suportada neste formato — usando padrão")
-            mode = format.isVideoStabilizationModeSupported(.standard) ? .standard : .off
+            let fallbacks: [AVCaptureVideoStabilizationMode] = mode == .cinematicExtended ? [.cinematic, .standard] : [.standard]
+            let chosen = fallbacks.first { format.isVideoStabilizationModeSupported($0) } ?? .off
+            log("Estabilização \(config.stabilization.rawValue) não suportada neste formato — usando \(chosen.rawValue)")
+            mode = chosen
         }
         connection.preferredVideoStabilizationMode = mode
         log("Estabilização: \(config.stabilization.rawValue)")
@@ -937,11 +950,11 @@ final class CameraEngine: NSObject, ObservableObject {
             let folder = RecordingFiles.folder
             let stamp = RecordingFiles.stamp()
             let audioSettings: [String: Any]? = s.microphone
-                ? self.audioOutput.recommendedAudioSettingsForAssetWriter(writingTo: .mp4) as? [String: Any]
+                ? self.audioOutput.recommendedAudioSettingsForAssetWriter(writingTo: s.fileFormat.fileType) as? [String: Any]
                 : nil
             let transform = CGAffineTransform(rotationAngle: plan.angle)
             func fileName(vertical: Bool) -> URL {
-                folder.appendingPathComponent("FlowTake_\(stamp)_\(vertical ? "vertical_9x16" : "horizontal_16x9").mp4")
+                folder.appendingPathComponent("FlowTake_\(stamp)_\(vertical ? "vertical_9x16" : "horizontal_16x9").\(s.fileFormat.fileExtension)")
             }
             do {
                 if plan.recordFrame {
@@ -951,7 +964,7 @@ final class CameraEngine: NSObject, ObservableObject {
                         url: fileName(vertical: plan.frameIsVertical),
                         storedSize: size,
                         codec: s.codec, bitrate: s.bitrate(for: size), frameRate: s.fps,
-                        transform: transform, audioSettings: audioSettings)
+                        transform: transform, audioSettings: audioSettings, fileType: s.fileFormat.fileType)
                 }
                 if plan.recordBand {
                     let size = layout.storedBandSize(s.resolution)
@@ -960,7 +973,7 @@ final class CameraEngine: NSObject, ObservableObject {
                         url: fileName(vertical: !plan.frameIsVertical),
                         storedSize: size,
                         codec: s.codec, bitrate: s.bitrate(for: size), frameRate: s.fps,
-                        transform: transform, audioSettings: audioSettings)
+                        transform: transform, audioSettings: audioSettings, fileType: s.fileFormat.fileType)
                 }
             } catch {
                 log("ERRO ao preparar arquivos: \(error.localizedDescription)")
@@ -1081,8 +1094,10 @@ final class CameraEngine: NSObject, ObservableObject {
                 log("Sem acesso ao Fotos: arquivos ficam no app")
             }
             let message = saved ? "\(what) no álbum FlowTake" : "\(what) guardado(s) no app (Arquivos › FlowTake)"
+            let askReview = items.first?.isVideo == true && ReviewPrompt.recordSuccess()
             await MainActor.run {
                 if let thumb { self.lastThumbnail = thumb }
+                if askReview { self.wantsReview = true }
                 if settings.showReview {
                     self.review = ReviewData(items: items, savedToPhotos: saved, message: message)
                     if saved { self.pendingCleanup = items.map(\.url) }
@@ -1173,6 +1188,7 @@ final class CameraEngine: NSObject, ObservableObject {
         let currentPan = panValue
         let zebra = wantZebra
         let histo = wantHistogram
+        let mini = wantMini
         let photo = photoRequest
         photoRequest = nil
         lock.unlock()
@@ -1199,6 +1215,10 @@ final class CameraEngine: NSObject, ObservableObject {
         if let photo { capturePhoto(image, layout: layout, pan: currentPan, request: photo) }
         if (zebra || histo) && frameCounter % 6 == 0 {
             analyze(image, zebra: zebra, histogram: histo)
+        }
+
+        if !recordingActive && mini && frameCounter % 3 == 0 {
+            makeMiniPreview(image, crop: layout.bandRect(pan: currentPan))
         }
 
         guard recordingActive, let plan else { return }

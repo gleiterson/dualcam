@@ -1,11 +1,13 @@
 import SwiftUI
 import AVFoundation
+import StoreKit
 
 struct ContentView: View {
     @StateObject private var engine = CameraEngine()
     @StateObject private var store = SettingsStore()
     @StateObject private var motion = MotionLevel()
     @EnvironmentObject private var purchases: Purchases
+    @Environment(\.requestReview) private var requestReview
     @State private var showPaywall = false
     @AppStorage("flowtake.paywallSeen") private var paywallSeen = false
 
@@ -72,6 +74,8 @@ struct ContentView: View {
             updateMinutes()
         }
         .onChange(of: engine.bufferSize) { _, _ in updateMinutes() }
+        .onChange(of: engine.wantsReview) { _, _ in askReviewIfReady() }
+        .onChange(of: engine.review == nil) { _, _ in askReviewIfReady() }
         .onChange(of: engine.isRecording) { _, recording in
             if recording {
                 showPro = false
@@ -133,6 +137,21 @@ struct ContentView: View {
         }
     }
 
+    private var showMini: Bool {
+        engine.isRecording || (settings.liveMini && settings.mode == .dual && !showPro)
+    }
+
+    /// Pede avaliação depois de um take salvo, sem atrapalhar a revisão nem uma gravação.
+    private func askReviewIfReady() {
+        guard engine.wantsReview, engine.review == nil, !engine.isRecording, !showPaywall else { return }
+        engine.wantsReview = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+            guard !engine.isRecording else { return }
+            requestReview()
+            log("Pedido de avaliação enviado ao iOS")
+        }
+    }
+
     private func updateMinutes() {
         minutesLeft = engine.remainingMinutes(settings: store.value)
     }
@@ -181,7 +200,7 @@ struct ContentView: View {
                         HistogramView(bins: engine.histogram)
                     }
                     Spacer()
-                    if engine.isRecording, let mini = engine.miniPreview {
+                    if showMini, let mini = engine.miniPreview {
                         miniPreview(mini)
                     }
                 }
