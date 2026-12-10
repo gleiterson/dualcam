@@ -7,7 +7,7 @@
   const $ = (id) => document.getElementById(id);
   const els = {};
   [
-    'app', 'viewfinder', 'video', 'zebra', 'grid', 'dimA', 'dimB', 'dimC', 'dimD', 'frameV', 'chipV', 'band', 'chipH',
+    'app', 'viewfinder', 'video', 'zebra', 'grid', 'dimCanvas', 'frameV', 'chipV', 'band', 'chipH',
     'level', 'histogram', 'histCanvas', 'focusMarker', 'topbar', 'recbar', 'torchBtn', 'formatPill', 'fmtRes', 'fmtFps',
     'fmtCodec', 'settingsBtn', 'meter', 'timerText', 'fpsPill', 'fpsText', 'miniPreview', 'miniSlot', 'hint', 'shortcuts',
     'tileEV', 'tileEVv', 'tileWB', 'tileWBv', 'tilePro', 'controls', 'zoom', 'modes', 'idleBottom', 'recBottom', 'galleryBtn',
@@ -256,11 +256,17 @@
     placeRect(els.band, hr);
     els.band.hidden = !showH;
 
-    const R = showH ? hr : v;
-    placeRect(els.dimA, { x: 0, y: 0, w: W, h: R.y });
-    placeRect(els.dimB, { x: 0, y: R.y + R.h, w: W, h: H - R.y - R.h });
-    placeRect(els.dimC, { x: 0, y: R.y, w: R.x, h: R.h });
-    placeRect(els.dimD, { x: R.x + R.w, y: R.y, w: W - R.x - R.w, h: R.h });
+    // Escurece tudo o que não entra em nenhum arquivo (área fora do 9:16 e fora do 16:9).
+    const dc = els.dimCanvas;
+    const cw = Math.max(1, Math.round(state.vfW)), ch = Math.max(1, Math.round(state.vfH));
+    if (dc.width !== cw || dc.height !== ch) { dc.width = cw; dc.height = ch; }
+    const dctx = dc.getContext('2d');
+    const sx = cw / W, sy = ch / H;
+    dctx.clearRect(0, 0, cw, ch);
+    dctx.fillStyle = 'rgba(0,0,0,0.55)';
+    dctx.fillRect(0, 0, cw, ch);
+    if (showV) dctx.clearRect(v.x * sx, v.y * sy, v.w * sx, v.h * sy);
+    if (showH) dctx.clearRect(hr.x * sx, hr.y * sy, hr.w * sx, hr.h * sy);
 
     const ov = outSize('v'), oh = outSize('h');
     els.chipV.textContent = `9:16 · ${ov.w}×${ov.h}`;
@@ -531,6 +537,14 @@
     m.className = it.format === '9:16' ? 'v' : 'h';
     const cap = document.createElement('figcaption');
     cap.textContent = `${it.format} · ${(it.size / 1e6).toFixed(1)} MB`;
+    const showDims = (w, h) => {
+      if (!w || !h) return;
+      const ok = it.format === '9:16' ? Math.abs(w / h - 9 / 16) < 0.02 : Math.abs(w / h - 16 / 9) < 0.05;
+      cap.textContent = `${it.format} · ${w}×${h} · ${(it.size / 1e6).toFixed(1)} MB${ok ? '' : ' ⚠︎'}`;
+      log(`Arquivo ${it.name}: ${w}x${h}`);
+    };
+    if (it.kind === 'video') m.addEventListener('loadedmetadata', () => showDims(m.videoWidth, m.videoHeight));
+    else m.addEventListener('load', () => showDims(m.naturalWidth, m.naturalHeight));
     fig.appendChild(m);
     fig.appendChild(cap);
     return fig;
@@ -1223,7 +1237,7 @@
   setMode(settings.mode);
   refreshSettingsUI();
   refreshGalleryThumb();
-  log(`DualCam web 0.2 • ${navigator.userAgent}`);
+  log(`DualCam web 0.2.1 • ${navigator.userAgent}`);
   log(`Gravador: ${pickMime() || 'indisponível'} • instalado: ${standalone}`);
 
   if ('serviceWorker' in navigator) {
