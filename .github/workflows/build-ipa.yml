@@ -1,0 +1,66 @@
+name: Gerar IPA (sem assinatura)
+
+# Compila o app nativo num Mac do GitHub e entrega um DualCam.ipa sem assinatura.
+# A assinatura é feita depois, no Windows, pelo Sideloadly (com Apple ID grátis).
+
+on:
+  push:
+    branches: [main]
+    paths: ['nativo/**', '.github/workflows/build-ipa.yml']
+  workflow_dispatch:
+
+defaults:
+  run:
+    working-directory: nativo
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Versão do Xcode
+        run: xcodebuild -version
+
+      - name: Instalar XcodeGen
+        run: brew install xcodegen
+
+      - name: Gerar projeto Xcode
+        run: xcodegen generate
+
+      - name: Compilar
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project DualCam.xcodeproj \
+            -scheme DualCam \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee xcodebuild.log
+
+      - name: Empacotar IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/DualCam.app Payload/
+          zip -qry DualCam.ipa Payload
+          ls -lh DualCam.ipa
+
+      - name: Publicar IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: DualCam-ipa
+          path: nativo/DualCam.ipa
+          retention-days: 14
+
+      - name: Publicar log de erro
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcodebuild-log
+          path: nativo/xcodebuild.log

@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="DualCam">
+<meta name="theme-color" content="#000000">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="styles.css">
+<title>DualCam</title>
+</head>
+<body>
+<div id="app">
+
+  <!-- ===== Visor ===== -->
+  <div id="viewfinder">
+    <video id="video" playsinline muted autoplay></video>
+    <canvas id="zebra"></canvas>
+    <div id="grid" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+    <div class="dim" id="dimA"></div>
+    <div class="dim" id="dimB"></div>
+    <div class="dim" id="dimC"></div>
+    <div class="dim" id="dimD"></div>
+    <div id="frameV"><span class="chip" id="chipV">9:16</span></div>
+    <div id="band">
+      <span class="chip" id="chipH">16:9</span>
+      <div id="bandHandle" aria-hidden="true">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 9l4-4 4 4"/><path d="M8 15l4 4 4-4"/></svg>
+      </div>
+    </div>
+    <div id="level" aria-hidden="true"></div>
+    <div id="histogram" hidden><canvas id="histCanvas" width="216" height="80"></canvas></div>
+    <div id="focusMarker" aria-hidden="true"></div>
+  </div>
+
+  <!-- ===== Barra superior (pronto) ===== -->
+  <header id="topbar" class="bar">
+    <button id="torchBtn" class="round glass" aria-label="Lanterna">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg>
+    </button>
+    <button id="formatPill" class="pill glass" aria-label="Formato de gravação"><span id="fmtRes">1080p</span><i>|</i><span id="fmtFps">30</span><i>|</i><span id="fmtCodec">MP4</span></button>
+    <button id="settingsBtn" class="round glass" aria-label="Ajustes">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+    </button>
+  </header>
+
+  <!-- ===== Barra superior (gravando) ===== -->
+  <header id="recbar" class="bar" hidden>
+    <div id="meter" class="pill glass" aria-label="Nível do áudio"><span></span><span></span><span></span><span></span><span></span><span></span></div>
+    <div id="timer" class="pill"><b></b><span id="timerText">00:00</span></div>
+    <div id="fpsPill" class="pill glass"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span id="fpsText">30 fps</span></div>
+  </header>
+
+  <div id="miniPreview" hidden><div id="miniSlot"></div><span>saída 16:9 ao vivo</span></div>
+  <div id="hint" class="glass" hidden>Arraste a faixa azul para reenquadrar</div>
+
+  <!-- ===== Atalhos laterais ===== -->
+  <aside id="shortcuts">
+    <button class="tile glass" id="tileEV" hidden><b id="tileEVv">+0.0</b><span>EV</span></button>
+    <button class="tile glass" id="tileWB" hidden><b id="tileWBv">Auto</b><span>WB</span></button>
+    <button class="tile glass" id="tilePro"><b>PRO</b><span>ajustes</span></button>
+  </aside>
+
+  <!-- ===== Controles inferiores ===== -->
+  <div id="controls">
+    <div id="zoom" class="glass" hidden></div>
+    <nav id="modes" aria-label="Modo">
+      <button data-mode="vertical">SÓ 9:16</button>
+      <button data-mode="dual" class="on">DUAL</button>
+      <button data-mode="horizontal">SÓ 16:9</button>
+      <button data-mode="photo">FOTO</button>
+    </nav>
+    <div class="bottombar" id="idleBottom">
+      <button id="galleryBtn" aria-label="Abrir gravações"></button>
+      <button id="recordBtn" aria-label="Gravar"><span></span></button>
+      <button id="flipBtn" class="side glass" aria-label="Trocar câmera">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.7-4.4L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.7 4.4L20 16"/><path d="M20 20v-4h-4"/></svg>
+      </button>
+    </div>
+    <div class="bottombar" id="recBottom" hidden>
+      <button id="snapBtn" class="side glass" aria-label="Foto dupla">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
+      </button>
+      <button id="stopBtn" class="recordLike" aria-label="Parar gravação"><span></span></button>
+      <button id="lockBtn" class="side glass" aria-label="Travar faixa 16:9">
+        <svg id="lockIcon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.5-2"/></svg>
+      </button>
+    </div>
+  </div>
+
+  <!-- ===== Painel Pro ===== -->
+  <section id="pro" class="sheet" hidden aria-label="Controles Pro">
+    <div class="sheetHead"><span class="grabber"></span><button id="proClose" class="round small" aria-label="Fechar">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <div id="proTabs" class="tabs" role="tablist"></div>
+    <div id="proManual">
+      <div class="valueRow"><div><b id="proValue">+0.0</b><span id="proUnit">EV</span></div><button id="proAuto" class="autoBtn">Auto</button></div>
+      <div id="ruler" class="ruler"><div class="ticks"></div><div class="needle"></div><div class="rlabels"></div></div>
+    </div>
+    <p id="proNote" class="note" hidden>O navegador do iPhone não libera ISO, obturador, balanço de branco e foco manual para sites. Esses controles entram no app nativo. Zebra, histograma, nível e grade funcionam aqui.</p>
+    <div class="toggles">
+      <button class="tgl" data-toggle="zebra">Zebra<small></small></button>
+      <button class="tgl" data-toggle="histogram">Histograma<small></small></button>
+      <button class="tgl" data-toggle="level">Nível<small></small></button>
+      <button class="tgl" data-toggle="grid">Grade<small></small></button>
+    </div>
+  </section>
+
+  <!-- ===== Revisão pós-gravação ===== -->
+  <section id="review" class="sheet" hidden aria-label="Gravação pronta">
+    <div class="sheetHead"><span class="grabber"></span></div>
+    <h2 id="reviewTitle">2 vídeos prontos</h2>
+    <div id="reviewItems"></div>
+    <button id="reviewSave" class="primary">Salvar na galeria</button>
+    <div class="rowBtns"><button id="reviewGallery" class="secondary">Ver gravações</button><button id="reviewClose" class="secondary">Fechar</button></div>
+  </section>
+
+  <!-- ===== Ajustes ===== -->
+  <section id="settings" class="page" hidden aria-label="Ajustes">
+    <div class="pageHead"><button class="back" data-close="settings">Fechar</button><h1>Ajustes</h1><span></span></div>
+
+    <div class="group">
+      <div class="gtitle">GRAVAÇÃO</div>
+      <div class="card">
+        <div class="row"><span>Resolução de saída</span><div class="seg" data-key="resolution"><button data-v="720">720p</button><button data-v="1080">1080p</button><button data-v="2160">4K</button></div></div>
+        <div class="row"><span>Quadros por segundo</span><div class="seg" data-key="fps"><button data-v="24">24</button><button data-v="30">30</button><button data-v="60">60</button></div></div>
+        <div class="row"><span>Qualidade</span><div class="seg" data-key="quality"><button data-v="std">Padrão</button><button data-v="high">Alta</button></div></div>
+      </div>
+      <p class="gnote" id="resNote"></p>
+    </div>
+
+    <div class="group">
+      <div class="gtitle">CÂMERA</div>
+      <div class="card">
+        <button class="row switchRow" data-switch="request4k"><span>Pedir 4K ao navegador</span><i class="switch"></i></button>
+        <button class="row switchRow" data-switch="mirrorFront"><span>Espelhar prévia da frontal</span><i class="switch"></i></button>
+      </div>
+      <p class="gnote">O sensor entrega: <b id="srcInfo">—</b></p>
+    </div>
+
+    <div class="group">
+      <div class="gtitle">ENQUADRAMENTO</div>
+      <div class="card">
+        <div class="row"><span>Início do 16:9</span><div class="seg" data-key="bandStart"><button data-v="0">Topo</button><button data-v="0.5">Centro</button><button data-v="1">Base</button></div></div>
+        <button class="row switchRow" data-switch="grid"><span>Grade de terços</span><i class="switch"></i></button>
+        <button class="row switchRow" data-switch="level"><span>Nível</span><i class="switch"></i></button>
+      </div>
+    </div>
+
+    <div class="group">
+      <div class="gtitle">DIAGNÓSTICO</div>
+      <div class="card">
+        <button class="row" id="openLogs"><span>Logs de diagnóstico</span><em>›</em></button>
+      </div>
+    </div>
+    <p class="footer">DualCam web 0.2 · grava 9:16 e 16:9 na mesma tomada</p>
+  </section>
+
+  <!-- ===== Logs ===== -->
+  <section id="logs" class="page" hidden aria-label="Logs">
+    <div class="pageHead"><button class="back" data-close="logs">Voltar</button><h1>Logs</h1><button class="back" id="copyLogs">Copiar</button></div>
+    <pre id="logText"></pre>
+  </section>
+
+  <!-- ===== Galeria ===== -->
+  <section id="gallery" class="page" hidden aria-label="Gravações">
+    <div class="pageHead"><button class="back" data-close="gallery">Fechar</button><h1>Gravações</h1><button class="back" id="clearAll">Apagar</button></div>
+    <p class="gnote">Ficam guardadas só neste aparelho, dentro do app. Use “Salvar” para mandar para a galeria de fotos.</p>
+    <div id="galleryList"></div>
+  </section>
+
+  <!-- ===== Início ===== -->
+  <div id="start">
+    <div class="logo" aria-hidden="true">
+      <svg width="96" height="96" viewBox="0 0 96 96" fill="none"><rect x="30" y="8" width="36" height="80" rx="8" stroke="#FFB020" stroke-width="5"/><rect x="8" y="30" width="80" height="36" rx="8" stroke="#5AC8FA" stroke-width="5"/><circle cx="48" cy="48" r="7" fill="#FF3B30"/></svg>
+    </div>
+    <h1>DualCam</h1>
+    <p>Grave 9:16 e 16:9 ao mesmo tempo.</p>
+    <button id="startBtn" class="primary">Abrir câmera</button>
+    <p id="installTip" class="tip" hidden>Para instalar: toque em Compartilhar e depois em “Adicionar à Tela de Início”.</p>
+    <p id="startError" class="tip err" hidden></p>
+  </div>
+
+  <div id="toast" hidden></div>
+  <div id="flash"></div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,9 @@
+# Gerado pelo XcodeGen / Xcode
+DualCam.xcodeproj/
+DualCam/Info.plist
+build/
+DerivedData/
+Payload/
+*.ipa
+xcuserdata/
+.DS_Store
