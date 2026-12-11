@@ -26,6 +26,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Regras do projeto (erros que não podem voltar)
+        run: bash scripts/regras.sh
+        working-directory: nativo
+
       - name: Conferir segredos
         env:
           TEAM: ${{ secrets.APPLE_TEAM_ID }}

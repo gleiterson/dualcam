@@ -1,0 +1,28 @@
+# FlowTake — Erros conhecidos e comportamentos aprovados
+
+Este arquivo existe para um erro corrigido **não voltar**. Antes de mexer numa tela, leia a seção dela.
+Quando um erro for corrigido, ele entra aqui com a causa e a regra. Quando der para checar automaticamente,
+a regra também entra em `nativo/scripts/regras.sh`, que roda antes de todo build (IPA de teste e App Store)
+e **falha o build** se o erro voltar.
+
+## Erros corrigidos
+
+| # | Erro | Causa | Regra | Checado no build? |
+|---|---|---|---|---|
+| E1 | Botão de escolha "volta" para a opção anterior ao tocar (fps nos Ajustes; Antes/Depois na tesoura) | O `Picker` segmentado do sistema (`.pickerStyle(.segmented)`) não acompanha bem as mudanças da tela e devolve a escolha | Toda escolha em botões lado a lado usa `ChoiceBar` (Controls.swift). Nunca `Picker` segmentado | Sim (regras.sh) |
+| E2 | Ajustes travando e devolvendo escolhas enquanto a câmera roda | A tela de Ajustes observava o motor da câmera, que publica mudanças várias vezes por segundo | `SettingsView` recebe o `engine` como `let`, nunca `@ObservedObject`. Com os Ajustes abertos, a câmera só é reconfigurada ao fechar | Sim (regras.sh) |
+| E3 | Troca de câmera ficou mais lenta e com "travadinha" ao encurtar as esperas | Esperas menores fazem o quadro novo aparecer antes de a câmera estabilizar | Não reduzir as esperas da troca (0,25 s / 4 quadros / 0,4 s) sem medir antes com as linhas "Troca: … ms" do log | Não |
+| E4 | Build compilou o código antigo | O build foi disparado logo depois do push | Esperar alguns segundos depois do push antes de disparar o build e conferir o SHA da execução | Não (processo) |
+| E6 | Gravando, os botões de foto e marca empurravam o botão de gravar para fora do centro | Barra de baixo com `Spacer`s: um lado mais largo desloca o centro | As barras de baixo usam três colunas iguais (`frame(maxWidth: .infinity)` nos lados); o botão de gravar fica sempre no centro exato | Não |
+| E5 | Compilação: "multiple global actor attributes" | `@MainActor` repetido numa função já dentro de contexto `@MainActor` | Conferir os atributos ao inserir funções no CameraEngine | O próprio build |
+
+## Comportamentos aprovados (não mudar sem combinar)
+
+- **Cores:** amarelo = moldura, azul = faixa. Em pé, 9:16 amarelo e 16:9 azul; deitado, inverte (segue o visor). No álbum e na tesoura, a cor segue o arquivo (moldura ou faixa).
+- **Tesoura:** Antes/Depois da marca sempre visível; a margem (3 s ou 5 s, padrão 3 s, nos Ajustes) soma no lado oposto da escolha; "Dividir nas marcas" nunca usa margem; nenhum clipe com menos de 1 s.
+- **Vídeo com marcas** abre 2 s antes da primeira marca.
+- **Rastreio da faixa:** rosto no meio (0,48), com limite para não cortar a testa; velocidade aprovada.
+- **Faixa azul:** anda junto com o dedo (não pula para onde o dedo encostou).
+- **Miniatura ao vivo:** removida nas câmeras do mesmo lado; volta só no modo frente + trás.
+- **Botão de gravar:** sempre no centro exato da tela, gravando ou não (como na Câmera do iPhone).
+- **Revisão:** não abre durante uma gravação; aparece sozinha nos 3 primeiros takes.

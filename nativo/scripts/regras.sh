@@ -1,0 +1,20 @@
+#!/bin/bash
+# Regras do projeto: falham o build se um erro já corrigido voltar.
+# Cada regra aponta para a explicação em docs/ERROS_CONHECIDOS.md.
+cd "$(dirname "$0")/.." || exit 1
+falhou=0
+
+# E1: Picker segmentado do sistema "volta" a escolha nas telas do app. Usar ChoiceBar.
+if grep -rn "pickerStyle(.segmented)\|SegmentedPickerStyle" DualCam --include=*.swift; then
+  echo "::error::E1 — Picker segmentado encontrado. Use ChoiceBar (docs/ERROS_CONHECIDOS.md)."
+  falhou=1
+fi
+
+# E2: o motor da câmera não pode ser observado pela tela de Ajustes (cada quadro redesenhava a tela).
+if grep -n "@ObservedObject var engine\|@StateObject var engine" DualCam/SettingsView.swift; then
+  echo "::error::E2 — SettingsView não pode observar o CameraEngine (docs/ERROS_CONHECIDOS.md)."
+  falhou=1
+fi
+
+[ $falhou -eq 0 ] && echo "Regras do projeto: OK"
+exit $falhou

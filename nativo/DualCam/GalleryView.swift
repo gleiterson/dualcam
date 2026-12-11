@@ -109,7 +109,6 @@ struct AssetViewer: View {
     @Environment(\.dismiss) private var dismiss
     @State private var player: AVPlayer?
     @State private var image: UIImage?
-    @State private var shareURL: URL?
     @State private var marks: [Double] = []
     @State private var sibling: PHAsset?
     @State private var pendingJob: ClipMaker.Job?
@@ -121,6 +120,12 @@ struct AssetViewer: View {
     @AppStorage("flowtake.cutAfter") private var cutAfter = false
     @State private var tint: Color = .dcAmber   // azul se o vídeo veio da faixa
     @State private var chosenJob: ClipMaker.Job?
+    @State private var cutDone = 0
+    @State private var cutTotal = 0
+    @State private var cutTask: Task<Void, Never>?
+    @State private var lastCuts: [URL] = []      // guardados até o resultado fechar (para "Enviar")
+    @State private var shareItems: [URL] = []
+    @State private var preparingShare = false
 
     var body: some View {
         NavigationStack {
@@ -142,9 +147,14 @@ struct AssetViewer: View {
                             if working {
                                 ZStack {
                                     Color.black.opacity(0.5).ignoresSafeArea()
-                                    VStack(spacing: 10) {
+                                    VStack(spacing: 14) {
                                         ProgressView().controlSize(.large).tint(.white)
-                                        Text("Cortando…").foregroundStyle(.white)
+                                        Text(cutTotal > 1 ? "Cortando \(min(cutDone + 1, cutTotal)) de \(cutTotal)…" : "Cortando…")
+                                            .foregroundStyle(.white)
+                                            .monospacedDigit()
+                                        Button("Cancelar") { cutTask?.cancel() }
+                                            .buttonStyle(.bordered)
+                                            .tint(.white)
                                     }
                                 }
                             }
@@ -161,10 +171,19 @@ struct AssetViewer: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { Button("Fechar") { dismiss() } }
                 ToolbarItem(placement: .topBarTrailing) {
-                    if let shareURL {
-                        ShareLink(item: shareURL) { Image(systemName: "square.and.arrow.up") }
-                    } else {
+                    // O original só é copiado quando a pessoa toca em Enviar (vídeos 4K pesam GBs).
+                    if preparingShare {
                         ProgressView()
+                    } else {
+                        Button {
+                            preparingShare = true
+                            Task {
+                                if let url = await PhotoLibrary.exportFile(for: asset) { shareItems = [url] }
+                                preparingShare = false
+                            }
+                        } label: { Image(systemName: "square.and.arrow.up") }
+                        .accessibilityLabel("Enviar")
+                        .disabled(working)
                     }
                 }
             }
@@ -185,7 +204,11 @@ struct AssetViewer: View {
             } else {
                 image = await PhotoLibrary.fullImage(for: asset)
             }
-            shareURL = await PhotoLibrary.exportFile(for: asset)
+        }
+        .interactiveDismissDisabled(working)
+        .sheet(isPresented: Binding(get: { !shareItems.isEmpty }, set: { if !$0 { shareItems = [] } }),
+               onDismiss: discardCuts) {
+            ShareSheet(items: shareItems)
         }
         .onDisappear { player?.pause() }
         .sheet(isPresented: $showCuts, onDismiss: {
@@ -207,7 +230,11 @@ struct AssetViewer: View {
             Text("Os cortes viram vídeos novos no álbum. O original não muda.")
         }
         .alert("Cortes", isPresented: Binding(get: { resultText != nil }, set: { if !$0 { resultText = nil } })) {
-            Button("OK") {}
+            if !lastCuts.isEmpty {
+                Button("Enviar") { shareItems = lastCuts }
+                Button("Ver no álbum") { discardCuts(); dismiss() }
+            }
+            Button("OK", role: .cancel) { discardCuts() }
         } message: {
             Text(resultText ?? "")
         }
@@ -252,11 +279,9 @@ struct AssetViewer: View {
                          : "Desligada: os cortes saem exatamente nas marcas.")
                 }
                 Section {
-                    Picker("Clipe de uma marca pega", selection: $cutAfter) {
-                        Text("Antes da marca").tag(false)
-                        Text("Depois da marca").tag(true)
-                    }
-                    .pickerStyle(.segmented)
+                    // ChoiceBar, nunca Picker segmentado: o do sistema "volta" a escolha (ver docs/ERROS_CONHECIDOS.md).
+                    ChoiceBar(options: [false, true], selection: $cutAfter) { $0 ? "Depois da marca" : "Antes da marca" }
+                        .accessibilityLabel("Clipe de uma marca pega")
                 } header: {
                     Text("Clipe de uma marca pega")
                 } footer: {
@@ -278,12 +303,16 @@ struct AssetViewer: View {
                         }
                     }
                 }
-                Section {
-                    cutRow("Dividir o vídeo nas marcas", detail: "\(marks.count + 1) partes", icon: "square.split.2x1") {
-                        chosenJob = .split
+                // Conta as partes de verdade (marcas muito perto do início ou do fim não viram parte).
+                let parts = ClipMaker.ranges(for: .split, markers: marks, duration: duration, seconds: 0).count
+                if parts >= 2 {
+                    Section {
+                        cutRow("Dividir o vídeo nas marcas", detail: "\(parts) partes", icon: "square.split.2x1") {
+                            chosenJob = .split
+                        }
+                    } footer: {
+                        Text("Corta exatamente nas marcas, sem margem de \(secs) s.")
                     }
-                } footer: {
-                    Text("Corta exatamente nas marcas, sem margem de \(secs) s.")
                 }
             }
             .navigationTitle("Cortar")
@@ -322,12 +351,24 @@ struct AssetViewer: View {
         let seconds = cutMargin ? Double(SettingsStore.saved().clipSeconds) : 0
         var sources = [asset]
         if both, let sibling { sources.append(sibling) }
-        Task {
+        cutDone = 0
+        cutTotal = sources.reduce(0) {
+            $0 + ClipMaker.ranges(for: job, markers: marks, duration: $1.duration, seconds: seconds).count
+        }
+        cutTask = Task {
             var perSource: [[URL]] = []
             for src in sources {
+                if Task.isCancelled { break }
                 guard let url = await PhotoLibrary.exportFile(for: src) else { continue }
                 let ranges = ClipMaker.ranges(for: job, markers: marks, duration: src.duration, seconds: seconds)
-                perSource.append(await ClipMaker.cut(url, ranges: ranges, job: job))
+                perSource.append(await ClipMaker.cut(url, ranges: ranges, job: job) { Task { @MainActor in cutDone += 1 } })
+                try? FileManager.default.removeItem(at: url)   // cópia temporária do original
+            }
+            if Task.isCancelled {
+                perSource.flatMap { $0 }.forEach { try? FileManager.default.removeItem(at: $0) }
+                working = false
+                resultText = "Corte cancelado. Nada foi salvo."
+                return
             }
             // Agrupa o mesmo trecho dos dois formatos (a galeria mostra como um take).
             let count = perSource.map(\.count).max() ?? 0
@@ -345,10 +386,18 @@ struct AssetViewer: View {
                     message = "Não consegui salvar os cortes no Fotos."
                 }
             }
-            groups.flatMap { $0 }.forEach { try? FileManager.default.removeItem(at: $0) }
+            // Os arquivos ficam até o resultado fechar, para o botão "Enviar".
+            lastCuts = message.contains("salvo") ? groups.flatMap { $0 } : []
+            if lastCuts.isEmpty { groups.flatMap { $0 }.forEach { try? FileManager.default.removeItem(at: $0) } }
             working = false
             resultText = message
         }
+    }
+
+    /// Apaga as cópias temporárias dos cortes (já estão salvos no álbum).
+    private func discardCuts() {
+        lastCuts.forEach { try? FileManager.default.removeItem(at: $0) }
+        lastCuts = []
     }
 
     private static func format(_ a: PHAsset) -> String {
@@ -439,6 +488,17 @@ struct GalleryView: View {
             HStack {
                 Text(take.date, format: .dateTime.day().month().hour().minute())
                     .font(.subheadline.weight(.semibold))
+                if let kind = take.cutKind {
+                    Text(kind)
+                        .font(.caption.weight(.bold))
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(Capsule().fill(Color.white.opacity(0.15)))
+                }
+                if take.markCount > 0 {
+                    Label("\(take.markCount) \(take.markCount == 1 ? "marca" : "marcas")", systemImage: "bookmark.fill")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.dcAmber)
+                }
                 Spacer()
                 if let d = take.sorted.first?.duration, d > 0 {
                     Text(timeText(d)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
@@ -449,6 +509,8 @@ struct GalleryView: View {
             HStack(alignment: .bottom, spacing: 10) {
                 ForEach(take.sorted, id: \.localIdentifier) { asset in
                     let vertical = asset.pixelHeight > asset.pixelWidth
+                    let color = take.names[asset.localIdentifier].map { MarkerStore.color(forFilename: $0) }
+                        ?? (vertical ? Color.dcAmber : Color.dcCyan)
                     Button {
                         viewing = IdentifiedAsset(asset: asset)
                     } label: {
@@ -460,7 +522,7 @@ struct GalleryView: View {
                                     .font(.system(size: 10, weight: .bold))
                                     .foregroundStyle(.black)
                                     .padding(.horizontal, 4)
-                                    .background(vertical ? Color.dcAmber : Color.dcCyan, in: RoundedRectangle(cornerRadius: 3))
+                                    .background(color, in: RoundedRectangle(cornerRadius: 3))
                                     .padding(4)
                             }
                     }
@@ -468,8 +530,16 @@ struct GalleryView: View {
                 }
             }
             HStack {
-                Button {
-                    share(take)
+                // Quem posta no Reels/TikTok quer só o 9:16: escolhe o que enviar.
+                Menu {
+                    if take.sorted.count > 1 {
+                        ForEach(take.sorted, id: \.localIdentifier) { asset in
+                            Button("Enviar só o \(asset.pixelHeight > asset.pixelWidth ? "9:16" : "16:9")") { share(take, only: [asset]) }
+                        }
+                        Button("Enviar os dois") { share(take, only: take.sorted) }
+                    } else {
+                        Button("Enviar") { share(take, only: take.sorted) }
+                    }
                 } label: {
                     if preparingShare == take.id {
                         ProgressView().frame(maxWidth: 90)
@@ -495,11 +565,11 @@ struct GalleryView: View {
         .padding(.vertical, 6)
     }
 
-    private func share(_ take: Take) {
+    private func share(_ take: Take, only assets: [PHAsset]) {
         preparingShare = take.id
         Task {
             var urls: [URL] = []
-            for asset in take.sorted {
+            for asset in assets {
                 if let url = await PhotoLibrary.exportFile(for: asset) { urls.append(url) }
             }
             preparingShare = nil
@@ -529,6 +599,22 @@ struct ReviewView: View {
     let onOpenGallery: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var viewing: URL?
+    @State private var deleting = false
+
+    private func deleteTake() {
+        deleting = true
+        Task {
+            if data.savedToPhotos {
+                let names = Set(data.items.map { $0.url.lastPathComponent })
+                let assets = await PhotoLibrary.assets(named: names)
+                if !assets.isEmpty, await PhotoLibrary.delete(assets) { dismiss() }
+            } else {
+                data.items.forEach { try? FileManager.default.removeItem(at: $0.url) }
+                dismiss()
+            }
+            deleting = false
+        }
+    }
 
     var body: some View {
         VStack(spacing: 16) {
@@ -566,7 +652,16 @@ struct ReviewView: View {
                 .foregroundStyle(data.savedToPhotos ? Color.dcGreen : Color.secondary)
 
             HStack(spacing: 10) {
-                ShareLink(items: data.items.map(\.url)) {
+                Menu {
+                    if data.items.count > 1 {
+                        ForEach(data.items) { item in
+                            ShareLink(item: item.url) { Text("Enviar só o \(item.format)") }
+                        }
+                        ShareLink(items: data.items.map(\.url)) { Text("Enviar os dois") }
+                    } else {
+                        ShareLink(items: data.items.map(\.url)) { Text("Enviar") }
+                    }
+                } label: {
                     Label("Enviar", systemImage: "square.and.arrow.up")
                         .frame(maxWidth: .infinity)
                 }
@@ -580,14 +675,23 @@ struct ReviewView: View {
                 }
                 .buttonStyle(.bordered)
             }
-            Button {
-                dismiss()
-            } label: {
-                Text("Fechar").font(.headline).frame(maxWidth: .infinity).frame(height: 44)
+            HStack(spacing: 10) {
+                // Gravou errado: apaga o take inteiro (o iOS confirma e manda para "Apagados recentemente").
+                Button(role: .destructive) {
+                    deleteTake()
+                } label: {
+                    Label(data.items.count > 1 ? "Apagar take" : "Apagar", systemImage: "trash")
+                        .frame(maxWidth: .infinity).frame(height: 34)
+                }
+                .buttonStyle(.bordered)
+                .disabled(deleting)
+                Button {
+                    dismiss()
+                } label: {
+                    Text("Fechar").font(.headline).frame(maxWidth: .infinity).frame(height: 34)
+                }
+                .buttonStyle(.bordered)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(Color.dcAmber)
-            .foregroundStyle(.black)
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 20)

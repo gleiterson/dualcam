@@ -492,23 +492,25 @@ struct ContentView: View {
     }
 
     private var idleBottomBar: some View {
-        HStack {
+        // Três colunas iguais: o botão de gravar fica sempre no centro exato da tela.
+        HStack(spacing: 0) {
             galleryButton
-            Spacer()
+                .frame(maxWidth: .infinity, alignment: .leading)
             RecordButton(isRecording: false, isPhoto: settings.mode == .photo) { mainAction() }
                 .disabled(engine.isBusy)
-            Spacer()
             RoundIconButton(systemName: "arrow.triangle.2.circlepath.camera.fill") {
                 engine.toggleCamera()
             }
             .followsDevice(iconOrientation)
+            .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(.horizontal, 30)
     }
 
     private var recordingBottomBar: some View {
-        HStack {
-            HStack(spacing: 14) {
+        // Três colunas iguais: os botões de foto e marca não empurram o botão de gravar do centro.
+        HStack(spacing: 0) {
+            HStack(spacing: 12) {
                 RoundIconButton(systemName: "camera.fill") {
                     engine.takePhoto(mode: settings.mode == .photo ? .dual : settings.mode, orientation: engine.recordingOrientation)
                 }
@@ -530,10 +532,9 @@ struct ContentView: View {
                 .followsDevice(iconOrientation)
                 .accessibilityLabel("Marcar este momento")
             }
-            Spacer()
+            .frame(maxWidth: .infinity, alignment: .leading)
             RecordButton(isRecording: true, isPhoto: false) { mainAction() }
                 .disabled(engine.isBusy)
-            Spacer()
             RoundIconButton(systemName: bandLocked ? "lock.fill" : "lock.open.fill", active: bandLocked) {
                 bandLocked.toggle()
                 engine.flash(bandLocked ? "Faixa travada" : "Faixa livre")
@@ -541,6 +542,7 @@ struct ContentView: View {
             .followsDevice(iconOrientation)
             .opacity(bandRecorded ? 1 : 0.3)
             .disabled(!bandRecorded)
+            .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(.horizontal, 30)
     }

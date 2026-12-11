@@ -153,6 +153,23 @@ enum PhotoLibrary {
         }
     }
 
+    /// Itens do álbum com estes nomes de arquivo (para apagar um take a partir da revisão).
+    static func assets(named names: Set<String>) async -> [PHAsset] {
+        await Task.detached(priority: .userInitiated) {
+            fetchAssets().filter { a in
+                PHAssetResource.assetResources(for: a).contains { names.contains($0.originalFilename) }
+            }
+        }.value
+    }
+
+    /// Limpa as cópias temporárias (envio e cortes). Chamado ao abrir o app.
+    static func cleanTemporaryCopies() {
+        let tmp = FileManager.default.temporaryDirectory
+        for folder in ["Enviar", "Cortes"] {
+            try? FileManager.default.removeItem(at: tmp.appendingPathComponent(folder, isDirectory: true))
+        }
+    }
+
     /// Apaga (o iOS pede confirmação e manda para "Apagados recentemente").
     static func delete(_ assets: [PHAsset]) async -> Bool {
         do {
@@ -176,6 +193,21 @@ struct Take: Identifiable {
     let id: String
     let date: Date
     var assets: [PHAsset]
+    /// Nome do arquivo de cada item (id → nome), para cor, marcas e tipo de corte.
+    var names: [String: String] = [:]
+    /// Quantas marcas o take tem.
+    var markCount: Int {
+        guard let n = names.values.first else { return 0 }
+        return MarkerStore.markers(forFilename: n).count
+    }
+    /// "Clipe", "Parte" ou "Trecho" quando o take saiu da tesoura.
+    var cutKind: String? {
+        guard let n = names.values.first else { return nil }
+        if n.contains("_clipe_") { return "Clipe" }
+        if n.contains("_parte") { return "Parte" }
+        if n.contains("_trecho_") { return "Trecho" }
+        return nil
+    }
     var isPhoto: Bool { assets.allSatisfy { $0.mediaType == .image } }
 
     /// 9:16 primeiro.
@@ -196,15 +228,26 @@ final class TakeStore: ObservableObject {
             hasAccess = true
         }
         guard hasAccess else { takes = []; return }
-        let assets = await Task.detached(priority: .userInitiated) { PhotoLibrary.fetchAssets() }.value
+        let (assets, names) = await Task.detached(priority: .userInitiated) { () -> ([PHAsset], [String: String]) in
+            let list = PhotoLibrary.fetchAssets()
+            var names: [String: String] = [:]
+            for a in list {
+                if let n = PHAssetResource.assetResources(for: a).first?.originalFilename { names[a.localIdentifier] = n }
+            }
+            return (list, names)
+        }.value
         var groups: [Take] = []
         for asset in assets {
             let date = asset.creationDate ?? .distantPast
+            let id = asset.localIdentifier
             if let last = groups.indices.last, abs(groups[last].date.timeIntervalSince(date)) < 1.5,
                groups[last].assets.count < 2 {
                 groups[last].assets.append(asset)
+                groups[last].names[id] = names[id]
             } else {
-                groups.append(Take(id: asset.localIdentifier, date: date, assets: [asset]))
+                var take = Take(id: id, date: date, assets: [asset])
+                take.names[id] = names[id]
+                groups.append(take)
             }
         }
         takes = groups

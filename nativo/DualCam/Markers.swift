@@ -210,15 +210,18 @@ enum ClipMaker {
     }
 
     /// Corta `source` em cada trecho; devolve os arquivos criados (na ordem dos trechos).
-    static func cut(_ source: URL, ranges: [ClosedRange<Double>], job: Job) async -> [URL] {
+    static func cut(_ source: URL, ranges: [ClosedRange<Double>], job: Job,
+                    progress: (() -> Void)? = nil) async -> [URL] {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Cortes", isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let base = (source.lastPathComponent as NSString).deletingPathExtension
         let ext = source.pathExtension.isEmpty ? "mp4" : source.pathExtension.lowercased()
         var out: [URL] = []
         for (i, r) in ranges.enumerated() {
+            if Task.isCancelled { break }
             let dst = folder.appendingPathComponent(name(base: base, job: job, index: i, ext: ext))
             if await export(source, range: r, to: dst) { out.append(dst) }
+            progress?()
         }
         return out
     }
