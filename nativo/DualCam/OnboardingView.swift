@@ -27,7 +27,7 @@ struct OnboardingView: View {
                                 FramesIcon().frame(height: 140)
                             } else if let icon = pages[i].icon {
                                 Image(systemName: icon)
-                                    .font(.system(size: 54, weight: .semibold))
+                                    .font(.scaled(54, weight: .semibold, maxFactor: 1.15))
                                     .foregroundStyle(i == 1 ? Color.dcCyan : Color.dcAmber)
                                     .frame(height: 140)
                                     .accessibilityHidden(true)
@@ -71,7 +71,7 @@ struct OnboardingView: View {
         .overlay(alignment: .topTrailing) {
             if page < pages.count - 1 {
                 Button("Pular") { onDone() }
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.scaled(16, weight: .semibold, maxFactor: 1.25))
                     .foregroundStyle(Color(white: 0.8))
                     .frame(minWidth: 44, minHeight: 44)
                     .padding(.horizontal, 16)

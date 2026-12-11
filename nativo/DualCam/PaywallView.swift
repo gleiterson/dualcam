@@ -35,7 +35,7 @@ struct PaywallView: View {
         .overlay(alignment: .topTrailing) {
             Button { dismiss() } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 15, weight: .bold))
+                    .font(.scaled(15, weight: .bold))
                     .foregroundStyle(.white.opacity(0.8))
                     .frame(width: 44, height: 44)
                     .background(Circle().fill(Color.white.opacity(0.1)))
@@ -64,12 +64,12 @@ struct PaywallView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .accessibilityHidden(true)
                 (Text("Flow").foregroundStyle(.white) + Text("Take").foregroundStyle(amber))
-                    .font(.system(size: 34, weight: .bold))
+                    .font(.scaled(34, weight: .bold))
             }
             DualIllustration(amber: amber, cyan: cyan)
                 .padding(.vertical, 6)
             Text("Um take. Dois formatos.")
-                .font(.system(size: 17, weight: .medium))
+                .font(.scaled(17, weight: .medium))
                 .foregroundStyle(Color(white: 0.75))
             if case .trial(let ends) = purchases.access {
                 Text("Seu teste vai até \(ends.formatted(date: .abbreviated, time: .shortened))")
@@ -98,11 +98,11 @@ struct PaywallView: View {
     private func benefit(_ icon: String, _ color: Color, _ text: String) -> some View {
         HStack(spacing: 12) {
             Image(systemName: icon)
-                .font(.system(size: 16, weight: .semibold))
+                .font(.scaled(16, weight: .semibold))
                 .foregroundStyle(color)
                 .frame(width: 26)
                 .accessibilityHidden(true)
-            Text(text).font(.system(size: 15, weight: .medium)).foregroundStyle(.white)
+            Text(text).font(.scaled(15, weight: .medium)).foregroundStyle(.white)
         }
     }
 
@@ -119,9 +119,9 @@ struct PaywallView: View {
                     Button { Task { await purchases.startTrial() } } label: {
                         VStack(spacing: 2) {
                             Text("Testar grátis por \(Purchases.trialDays) dias")
-                                .font(.system(size: 17, weight: .bold))
+                                .font(.scaled(17, weight: .bold))
                             Text("Sem cobrança e sem assinatura")
-                                .font(.system(size: 12, weight: .medium)).opacity(0.75)
+                                .font(.scaled(12, weight: .medium)).opacity(0.75)
                         }
                         .foregroundStyle(.black)
                         .frame(maxWidth: .infinity, minHeight: 58)
@@ -132,9 +132,9 @@ struct PaywallView: View {
                     Button { Task { await purchases.buyLifetime() } } label: {
                         VStack(spacing: 2) {
                             Text("Liberar para sempre · \(purchases.priceText)")
-                                .font(.system(size: 16, weight: .semibold))
+                                .font(.scaled(16, weight: .semibold))
                             Text("Pagamento único")
-                                .font(.system(size: 12, weight: .medium)).opacity(0.7)
+                                .font(.scaled(12, weight: .medium)).opacity(0.7)
                         }
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity, minHeight: 54)
@@ -145,9 +145,9 @@ struct PaywallView: View {
                     Button { Task { await purchases.buyLifetime() } } label: {
                         VStack(spacing: 2) {
                             Text("Liberar para sempre · \(purchases.priceText)")
-                                .font(.system(size: 17, weight: .bold))
+                                .font(.scaled(17, weight: .bold))
                             Text("Pagamento único, sem assinatura")
-                                .font(.system(size: 12, weight: .medium)).opacity(0.75)
+                                .font(.scaled(12, weight: .medium)).opacity(0.75)
                         }
                         .foregroundStyle(.black)
                         .frame(maxWidth: .infinity, minHeight: 58)
@@ -163,7 +163,7 @@ struct PaywallView: View {
 
                 if !purchases.hasEverything {
                     Button("Continuar só com o 9:16 grátis") { dismiss() }
-                        .font(.system(size: 15, weight: .medium))
+                        .font(.scaled(15, weight: .medium))
                         .foregroundStyle(Color(white: 0.7))
                         .frame(minHeight: 44)
                 }
@@ -174,7 +174,7 @@ struct PaywallView: View {
     private func smallButton(_ title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 14, weight: .semibold))
+                .font(.scaled(14, weight: .semibold))
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity, minHeight: 44)
                 .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.08)))

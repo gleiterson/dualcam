@@ -11,7 +11,7 @@ struct LogView: View {
                 LazyVStack(alignment: .leading, spacing: 4) {
                     ForEach(Array(appLog.lines.enumerated().reversed()), id: \.offset) { _, line in
                         Text(line)
-                            .font(.system(size: 11, design: .monospaced))
+                            .font(.scaled(11, design: .monospaced))
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }

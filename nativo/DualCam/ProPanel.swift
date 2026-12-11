@@ -118,7 +118,7 @@ struct ProPanel: View {
                 .monospacedDigit()
             Text(valueText.1)
                 .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Color.white.opacity(0.6))
+                .foregroundStyle(Color.white.opacity(0.8))
             Spacer()
             Button {
                 setAuto()

@@ -287,7 +287,7 @@ struct ShortcutTile: View {
             VStack(spacing: 2) {
                 Text(title)
                     .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(Color.white.opacity(0.7))
+                    .foregroundStyle(Color.white.opacity(0.85))
                 Text(value)
                     .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(active ? Color.dcFocus : Color.white)
@@ -298,6 +298,18 @@ struct ShortcutTile: View {
             .followsDevice(orientation)
             .glass(radius: 12)
         }
+    }
+}
+
+// MARK: - Texto que acompanha o tamanho de fonte do iPhone
+
+extension Font {
+    /// Fonte do sistema que cresce com o tamanho de texto escolhido no iPhone (Ajustes ›
+    /// Tela e Brilho › Tamanho do Texto), com limite para não quebrar o layout.
+    static func scaled(_ size: CGFloat, weight: Font.Weight = .regular, design: Font.Design = .default,
+                       maxFactor: CGFloat = 1.5) -> Font {
+        let value = min(UIFontMetrics.default.scaledValue(for: size), size * maxFactor)
+        return .system(size: value, weight: weight, design: design)
     }
 }
 

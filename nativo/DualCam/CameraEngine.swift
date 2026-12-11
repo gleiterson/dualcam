@@ -90,6 +90,8 @@ final class CameraEngine: NSObject, ObservableObject {
     // Estado publicado (sempre alterado na main thread)
     @Published var bufferSize = CGSize(width: 2160, height: 3840)
     @Published var isRecording = false
+    /// PRO manual com objeto perto demais da lente principal: oferece o 0,5× (macro).
+    @Published var macroHint = false
     @Published var isBusy = false
     @Published var elapsed: TimeInterval = 0
     /// Marcas da gravação atual (segundos desde o início).
@@ -132,7 +134,10 @@ final class CameraEngine: NSObject, ObservableObject {
             lock.lock()
             panValue = pan
             // Arrastou com o dedo: o automático espera um pouco antes de voltar a seguir.
-            if !autoUpdatingPan { manualPanUntil = CACurrentMediaTime() + 2.5 }
+            if !autoUpdatingPan {
+                manualPanUntil = CACurrentMediaTime() + 2.5
+                recordPan(pan, at: Self.hostNow())
+            }
             lock.unlock()
         }
     }
@@ -254,6 +259,15 @@ final class CameraEngine: NSObject, ObservableObject {
     /// Áudio esperando a trilha aceitar mais dados (mantém a ordem).
     private var audioPending: [CMSampleBuffer] = []
     private var startTime: CMTime = .invalid
+    // A estabilização entrega os quadros atrasados (~2 s na Cinemática+). Tudo o que o usuário
+    // faz olhando o visor ao vivo (gravar, parar, foto, arrastar a faixa) leva a hora do relógio
+    // da câmera, e cada quadro usa o que valia no instante em que foi capturado.
+    private var requestedStart: CMTime = .invalid      // dataQueue
+    private var requestedStop: CMTime = .invalid       // dataQueue
+    private var stopSettings: (CaptureSettings, Date)?  // dataQueue
+    private var panHistory: [(time: CMTime, pan: CGFloat)] = []   // protegido por `lock`
+    private var photoRequestTime: CMTime = .invalid     // protegido por `lock`
+    static func hostNow() -> CMTime { CMClockGetTime(CMClockGetHostTimeClock()) }
     private var lastLoggedSecond = -1
     private var frameCounter = 0
     private var lastBufferSize = CGSize.zero
@@ -647,7 +661,7 @@ final class CameraEngine: NSObject, ObservableObject {
     // MARK: Ações da câmera
 
     func toggleCamera() {
-        guard !isRecording, !isSwitching else { return }
+        guard !isRecording, !isBusy, !isSwitching else { return }
         let next: AVCaptureDevice.Position = position == .back ? .front : .back
         beginSwitch {
             self.currentStopLabel = "1"
@@ -666,7 +680,7 @@ final class CameraEngine: NSObject, ObservableObject {
         zoomMultiplier = stop.multiplier
         // Modo Pro: .5 é outra lente física — troca com transição.
         if uiSettings.manualLens && (stop.label == ".5") != (previous == ".5") {
-            guard !isSwitching, !isRecording else { return }
+            guard !isSwitching, !isRecording, !isBusy else { return }
             zoomLabel = stop.label
             beginSwitch {
                 self.currentStopLabel = stop.label
@@ -917,7 +931,8 @@ final class CameraEngine: NSObject, ObservableObject {
                 // A Câmera do iPhone troca sozinha para a ultra-angular (macro); no PRO a lente é fixa.
                 if camera.lensPosition <= 0.02, self.config.manualLens, self.currentStopLabel != ".5" {
                     DispatchQueue.main.async {
-                        self.flash("Muito perto para esta lente: use 0,5× ou o PRO em Auto")
+                        self.macroHint = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { self.macroHint = false }
                     }
                 }
             }
@@ -986,7 +1001,30 @@ final class CameraEngine: NSObject, ObservableObject {
     // MARK: Foto dupla
 
     func takePhoto(mode: CaptureMode, orientation: HoldOrientation) {
-        lock.lock(); snapshotStorage = uiSettings; photoRequest = (mode, orientation); lock.unlock()
+        // A foto é do instante do toque: espera chegar o quadro capturado nesse instante.
+        lock.lock()
+        snapshotStorage = uiSettings
+        photoRequest = (mode, orientation)
+        photoRequestTime = Self.hostNow()
+        lock.unlock()
+    }
+
+    /// Guarda a posição da faixa com a hora (chamar com `lock` travado). Mantém ~6 s.
+    private func recordPan(_ value: CGFloat, at time: CMTime) {
+        panHistory.append((time, value))
+        if let last = panHistory.last?.time {
+            panHistory.removeAll { CMTimeGetSeconds(last - $0.time) > 6 }
+        }
+    }
+
+    /// Posição da faixa que valia no instante `time` (chamar com `lock` travado).
+    private func pan(at time: CMTime) -> CGFloat {
+        guard time.isValid else { return panValue }
+        var value: CGFloat?
+        for entry in panHistory {
+            if CMTimeCompare(entry.time, time) <= 0 { value = entry.pan } else { break }
+        }
+        return value ?? panHistory.first?.pan ?? panValue
     }
 
     private func capturePhoto(_ image: CIImage, layout: CropLayout, pan: CGFloat,
@@ -1074,6 +1112,8 @@ final class CameraEngine: NSObject, ObservableObject {
     func startRecording(orientation: HoldOrientation) {
         guard !isRecording, !isBusy else { return }
         isBusy = true
+        let pressTime = Self.hostNow()
+        let pressDate = Date()
         let s = uiSettings
         let front = position == .front
         lock.lock(); snapshotStorage = s; positionShared = position; lock.unlock()
@@ -1135,6 +1175,9 @@ final class CameraEngine: NSObject, ObservableObject {
             self.writingStarted = false
             self.audioPending = []
             self.startTime = .invalid
+            self.requestedStart = pressTime
+            self.requestedStop = .invalid
+            self.stopSettings = nil
             self.lastLoggedSecond = -1
             self.recordingActive = true
             let sizes = [self.writerFrame, self.writerBand].compactMap { $0 }
@@ -1146,7 +1189,8 @@ final class CameraEngine: NSObject, ObservableObject {
                 self.isRecording = true
                 self.elapsed = 0
                 self.droppedFrames = 0
-                self.recordStartDate = Date()
+                // Mesmo instante do 1º quadro do arquivo: as marcas caem no ponto certo.
+                self.recordStartDate = pressDate
                 UIApplication.shared.isIdleTimerDisabled = true
                 self.uiTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
                     guard let self, let start = self.recordStartDate else { return }
@@ -1157,7 +1201,7 @@ final class CameraEngine: NSObject, ObservableObject {
     }
 
     @MainActor
-    func stopRecording() {
+    func stopRecording(immediately: Bool = false) {
         guard isRecording, !isBusy else { return }
         isBusy = true
         uiTimer?.invalidate()
@@ -1172,52 +1216,78 @@ final class CameraEngine: NSObject, ObservableObject {
         }
         recordingKey = nil
 
+        // A tela já mostra parado; o arquivo ainda recebe os quadros atrasados até o instante
+        // do toque (a estabilização entrega ~2 s depois). Segurança: fecha em até 4 s.
+        isRecording = false
+        let stopTime = Self.hostNow()
         dataQueue.async {
-            self.recordingActive = false
-            // 9:16 primeiro na revisão
-            var writers = [self.writerFrame, self.writerBand].compactMap { $0 }
-            writers.sort { $0.name == "9:16" && $1.name != "9:16" }
-            self.writerFrame = nil
-            self.writerBand = nil
-            self.plan = nil
-
-            guard self.writingStarted else {
-                writers.forEach { $0.writer.cancelWriting() }
-                log("Gravação cancelada: nenhum quadro chegou")
-                DispatchQueue.main.async {
-                    self.isBusy = false
-                    self.isRecording = false
-                    self.mini.image = nil
-                    self.flash("Nada foi gravado (Ajustes › Reportar problema)")
-                }
-                return
+            self.requestedStop = stopTime
+            self.stopSettings = (settings, date)
+            if immediately { self.finishWriting() }
+        }
+        dataQueue.asyncAfter(deadline: .now() + 4) {
+            if self.recordingActive, self.requestedStop.isValid, CMTimeCompare(self.requestedStop, stopTime) == 0 {
+                log("Fim da gravação pelo tempo limite (quadros não chegaram)")
+                self.finishWriting()
             }
+        }
+    }
 
-            let group = DispatchGroup()
+    /// Fecha os arquivos (dataQueue). Chamado quando chega o quadro do instante do "parar".
+    private func finishWriting() {
+        guard recordingActive else { return }
+        let (settings, date) = stopSettings ?? (uiSettingsSnapshot(), Date())
+        recordingActive = false
+        requestedStop = .invalid
+        requestedStart = .invalid
+        stopSettings = nil
+        // Áudio até o instante do "parar".
+        if startTime.isValid {
+            flushAudio()
+        }
+        // 9:16 primeiro na revisão
+        var writers = [writerFrame, writerBand].compactMap { $0 }
+        writers.sort { $0.name == "9:16" && $1.name != "9:16" }
+        writerFrame = nil
+        writerBand = nil
+        plan = nil
+
+        guard writingStarted else {
+            writers.forEach { $0.writer.cancelWriting() }
+            log("Gravação cancelada: nenhum quadro chegou")
+            DispatchQueue.main.async {
+                self.isBusy = false
+                self.isRecording = false
+                self.mini.image = nil
+                self.flash("Nada foi gravado (Ajustes › Reportar problema)")
+            }
+            return
+        }
+
+        let group = DispatchGroup()
+        for t in writers {
+            t.videoInput.markAsFinished()
+            t.audioInput?.markAsFinished()
+            group.enter()
+            t.writer.finishWriting { group.leave() }
+        }
+        group.notify(queue: saveQueue) {
+            var items: [ReviewItem] = []
             for t in writers {
-                t.videoInput.markAsFinished()
-                t.audioInput?.markAsFinished()
-                group.enter()
-                t.writer.finishWriting { group.leave() }
-            }
-            group.notify(queue: self.saveQueue) {
-                var items: [ReviewItem] = []
-                for t in writers {
-                    if t.writer.status == .completed {
-                        let bytes = (try? FileManager.default.attributesOfItem(atPath: t.url.path)[.size] as? Int) ?? 0
-                        log("\(t.name): OK • \(t.appendedFrames) quadros • \(t.droppedFrames) perdidos • \(bytes / 1_000_000) MB")
-                        items.append(ReviewItem(url: t.url, isVideo: true, format: t.name))
-                    } else {
-                        log("\(t.name): FALHOU • \(t.writer.error?.localizedDescription ?? "sem detalhe")")
-                    }
+                if t.writer.status == .completed {
+                    let bytes = (try? FileManager.default.attributesOfItem(atPath: t.url.path)[.size] as? Int) ?? 0
+                    log("\(t.name): OK • \(t.appendedFrames) quadros • \(t.droppedFrames) perdidos • \(bytes / 1_000_000) MB")
+                    items.append(ReviewItem(url: t.url, isVideo: true, format: t.name))
+                } else {
+                    log("\(t.name): FALHOU • \(t.writer.error?.localizedDescription ?? "sem detalhe")")
                 }
-                DispatchQueue.main.async {
-                    self.isBusy = false
-                    self.isRecording = false
-                    self.mini.image = nil
-                }
-                self.finish(items: items, settings: settings, date: date)
             }
+            DispatchQueue.main.async {
+                self.isBusy = false
+                self.isRecording = false
+                self.mini.image = nil
+            }
+            self.finish(items: items, settings: settings, date: date)
         }
     }
 
@@ -1359,12 +1429,20 @@ final class CameraEngine: NSObject, ObservableObject {
         let layout = CropLayout(bufferSize: size)
 
         lock.lock()
-        let currentPan = panValue
+        let autoOn = autoFrameOn && CACurrentMediaTime() > manualPanUntil
+        // Automático: a faixa é calculada neste mesmo quadro. Manual: a posição do dedo no
+        // instante em que este quadro foi capturado.
+        let currentPan = autoOn ? panValue : pan(at: pts)
         let zebra = wantZebra
         let histo = wantHistogram
-        let autoOn = autoFrameOn && CACurrentMediaTime() > manualPanUntil
-        let photo = photoRequest
-        photoRequest = nil
+        var photo: (mode: CaptureMode, orientation: HoldOrientation)?
+        if photoRequest != nil,
+           !photoRequestTime.isValid || CMTimeCompare(pts, photoRequestTime) >= 0
+            || CMTimeGetSeconds(Self.hostNow() - photoRequestTime) > 3 {
+            photo = photoRequest
+            photoRequest = nil
+            photoRequestTime = .invalid
+        }
         lock.unlock()
 
         // Troca de câmera pedida: congela este quadro e libera a troca.
@@ -1386,7 +1464,7 @@ final class CameraEngine: NSObject, ObservableObject {
             }
         }
 
-        if autoOn { followPerson(image, layout: layout, current: currentPan) }
+        if autoOn { followPerson(image, layout: layout, current: currentPan, framePTS: pts) }
 
         if let photo { capturePhoto(image, layout: layout, pan: currentPan, request: photo) }
         if (zebra || histo) && frameCounter % 6 == 0 {
@@ -1397,6 +1475,13 @@ final class CameraEngine: NSObject, ObservableObject {
         guard recordingActive, let plan else { return }
         let writers = [writerFrame, writerBand].compactMap { $0 }
         guard !writers.isEmpty else { return }
+        // O arquivo começa no quadro capturado no instante do toque em gravar
+        // (antes, entravam ~2 s de antes do toque) e termina no instante do toque em parar.
+        if !writingStarted, requestedStart.isValid, CMTimeCompare(pts, requestedStart) < 0 { return }
+        if requestedStop.isValid, CMTimeCompare(pts, requestedStop) >= 0 {
+            finishWriting()
+            return
+        }
 
         if !writingStarted {
             for t in writers where !t.writer.startWriting() {
@@ -1474,7 +1559,7 @@ final class CameraEngine: NSObject, ObservableObject {
     }
 
     /// Move a faixa suavemente em direção à pessoa (chamado a cada quadro, no dataQueue).
-    private func followPerson(_ image: CIImage, layout: CropLayout, current: CGFloat) {
+    private func followPerson(_ image: CIImage, layout: CropLayout, current: CGFloat, framePTS: CMTime) {
         autoFramer.submit(image)
         let now = CACurrentMediaTime()
         let dt = min(max(now - lastFollowTime, 0), 0.1)
@@ -1500,7 +1585,7 @@ final class CameraEngine: NSObject, ObservableObject {
         let maxStep = 1.5 * dt
         let step = max(min(diff * alpha, maxStep), -maxStep)
         let next = min(max(current + step, 0), 1)
-        lock.lock(); panValue = next; lock.unlock()
+        lock.lock(); panValue = next; recordPan(next, at: framePTS); lock.unlock()
         autoPanPublishCounter += 1
         if autoPanPublishCounter % 2 == 0 {
             DispatchQueue.main.async {
@@ -1567,6 +1652,7 @@ final class CameraEngine: NSObject, ObservableObject {
             return
         }
         guard CMTimeCompare(pts, startTime) >= 0 else { return }
+        if requestedStop.isValid, CMTimeCompare(pts, requestedStop) >= 0 { return }
         audioPending.append(sampleBuffer)
         flushAudio()
     }
@@ -1630,9 +1716,14 @@ final class CameraEngine: NSObject, ObservableObject {
             log("Temperatura: \(self?.thermalText() ?? "?")")
         }
         nc.addObserver(forName: Notification.Name("UIApplicationDidEnterBackgroundNotification"), object: nil, queue: .main) { [weak self] _ in
-            guard let self, self.isRecording else { return }
-            log("App foi para segundo plano: encerrando gravação")
-            Task { @MainActor in self.stopRecording() }
+            guard let self else { return }
+            if self.isRecording {
+                log("App foi para segundo plano: encerrando gravação")
+                Task { @MainActor in self.stopRecording(immediately: true) }
+            } else if self.isBusy {
+                // Estava esperando os últimos quadros atrasados: fecha já.
+                self.dataQueue.async { self.finishWriting() }
+            }
         }
     }
 

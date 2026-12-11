@@ -94,7 +94,7 @@ struct MarkerChips: View {
                     ForEach(Array(markers.enumerated()), id: \.offset) { i, t in
                         Button { onSelect(t) } label: {
                             Text(Self.text(t))
-                                .font(.system(size: 14, weight: .semibold).monospacedDigit())
+                                .font(.scaled(14, weight: .semibold).monospacedDigit())
                                 .foregroundStyle(.black)
                                 .padding(.horizontal, 12)
                                 .frame(height: 32)

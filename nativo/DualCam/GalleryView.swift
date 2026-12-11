@@ -136,6 +136,7 @@ struct AssetViewer: View {
     @State private var lastCuts: [URL] = []      // guardados até o resultado fechar (para "Enviar")
     @State private var shareItems: [URL] = []
     @State private var preparingShare = false
+    @State private var jumpNotice: String?
 
     var body: some View {
         NavigationStack {
@@ -145,6 +146,17 @@ struct AssetViewer: View {
                     if let player {
                         VStack(spacing: 8) {
                             VideoPlayer(player: player)
+                                .overlay(alignment: .top) {
+                                    if let jumpNotice {
+                                        Text(jumpNotice)
+                                            .font(.footnote.weight(.semibold))
+                                            .padding(.horizontal, 12).padding(.vertical, 6)
+                                            .background(.ultraThinMaterial, in: Capsule())
+                                            .padding(.top, 10)
+                                            .transition(.opacity)
+                                            .allowsHitTesting(false)
+                                    }
+                                }
                             HStack(spacing: 0) {
                                 if !marks.isEmpty { cutMenu.padding(.leading, 16) }
                                 MarkerChips(markers: marks, tint: tint) { t in
@@ -230,6 +242,12 @@ struct AssetViewer: View {
                     if let first = marks.first { _ = await p.seek(to: MarkerChips.seekTime(for: first)) }
                     player = p
                     p.play()
+                    if let first = marks.first, MarkerChips.seekTime(for: first).seconds > 0.1 {
+                        // Avisa que não começou do 0:00 (o vídeo abre um pouco antes da 1ª marca).
+                        withAnimation { jumpNotice = "Começando perto da marca 1 · \(MarkerChips.text(first))" }
+                        try? await Task.sleep(for: .seconds(2.5))
+                        withAnimation { jumpNotice = nil }
+                    }
                 }
             } else {
                 image = await PhotoLibrary.fullImage(for: asset)
@@ -270,7 +288,7 @@ struct AssetViewer: View {
             showCuts = true
         } label: {
             Image(systemName: "scissors")
-                .font(.system(size: 15, weight: .semibold))
+                .font(.scaled(15, weight: .semibold))
                 .foregroundStyle(.black)
                 .frame(width: 40, height: 32)
                 .background(Capsule().fill(tint))
@@ -479,7 +497,7 @@ struct GalleryView: View {
             Group {
                 if !store.hasAccess {
                     VStack(spacing: 12) {
-                        Image(systemName: "lock.shield").font(.system(size: 40)).foregroundStyle(.secondary)
+                        Image(systemName: "lock.shield").font(.scaled(40)).foregroundStyle(.secondary)
                         Text("Para ver as gravações aqui, libere o acesso às fotos.")
                             .multilineTextAlignment(.center)
                             .foregroundStyle(.secondary)
@@ -496,7 +514,7 @@ struct GalleryView: View {
                     .padding()
                 } else if store.takes.isEmpty {
                     VStack(spacing: 12) {
-                        Image(systemName: "film.stack").font(.system(size: 40)).foregroundStyle(.secondary)
+                        Image(systemName: "film.stack").font(.scaled(40)).foregroundStyle(.secondary)
                         Text("Nenhuma gravação no álbum FlowTake ainda.").foregroundStyle(.secondary)
                         Button {
                             dismiss()
@@ -583,7 +601,7 @@ struct GalleryView: View {
                                 : "Foto \(vertical ? "9:16" : "16:9")")
                             .overlay(alignment: .bottomLeading) {
                                 Text("\(vertical ? "9:16" : "16:9") · \(min(asset.pixelWidth, asset.pixelHeight))p")
-                                    .font(.system(size: 10, weight: .bold))
+                                    .font(.scaled(10, weight: .bold))
                                     .foregroundStyle(.black)
                                     .padding(.horizontal, 4)
                                     .background(color, in: RoundedRectangle(cornerRadius: 3))
@@ -701,7 +719,7 @@ struct ReviewView: View {
                                 .overlay(alignment: .center) {
                                     if item.isVideo {
                                         Image(systemName: "play.circle.fill")
-                                            .font(.system(size: 34))
+                                            .font(.scaled(34))
                                             .foregroundStyle(.white.opacity(0.85))
                                     }
                                 }

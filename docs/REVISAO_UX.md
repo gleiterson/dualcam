@@ -72,7 +72,7 @@ Caminhos relativos a `nativo/DualCam/`. Esforço e impacto: B = baixo, M = médi
 | A4 | Áreas de toque menores que 44 pt (lanterna e engrenagem 40 pt, pílula 34 pt, "X" do Pro 30 pt) | Área de toque de 44 pt, mesmo mantendo o desenho | B | M |
 | A5 | Barra de escolhas dos Ajustes com fonte fixa e sem nome do grupo para o VoiceOver; miniaturas do álbum e da revisão sem descrição; marcas lidas como "Ir para a marca em 0:12" | Fonte do sistema; nomes como "Resolução", "Vídeo 9:16, 0:42", "Marca 1, 12 segundos" | B | M |
 
-**Situação (11/dez/2026):** feitos todos os itens, menos **A3** (texto que cresce com a fonte do iPhone — fica para o fim, mexe em quase todas as telas) e **P5** (pedir só "adicionar ao Fotos" — não fazer: o álbum do app precisa ler a biblioteca).
+**Situação (11/dez/2026):** feitos todos os itens (A3 em dez/2026: fonte que cresce fora da câmera, com limite no visor e na abertura; mais contraste nos textos sobre o vídeo), menos **P5** (pedir só "adicionar ao Fotos" — não fazer: o álbum do app precisa ler a biblioteca).
 
 **Nota (dez/2026):** P6 avaliado e descartado — o cadeado na faixa atrapalharia o foco e o arrasto e poluiria o visor; o pulo da faixa já foi resolvido pelo U1. Ver docs/ERROS_CONHECIDOS.md.
 

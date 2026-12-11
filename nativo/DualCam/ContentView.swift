@@ -345,6 +345,8 @@ struct ContentView: View {
         }
         .frame(width: width, height: height)
         .clipShape(RoundedRectangle(cornerRadius: ViewfinderOverlay.cornerRadius, style: .continuous))
+        // Câmera: textos crescem com a fonte do iPhone, com limite (o visor tem pouco espaço).
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
     }
 
     static let sideMargin: CGFloat = 8
@@ -388,7 +390,8 @@ struct ContentView: View {
                 if let minutesLeft, settings.mode != .photo {
                     Text(minutesLeft > 600 ? "+10 h livres" : "≈ \(minutesLeft) min livres")
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(minutesLeft < 5 ? Color.dcRec : Color.white.opacity(0.75))
+                        .foregroundStyle(minutesLeft < 5 ? Color.dcRec : Color.white.opacity(0.92))
+                        .shadow(color: .black.opacity(0.6), radius: 2)
                         .shadow(radius: 2)
                 }
             }
@@ -501,6 +504,21 @@ struct ContentView: View {
     private var bottomControls: some View {
         VStack(spacing: 14) {
             if !showPro {
+                if engine.macroHint, !engine.isRecording,
+                   let macro = engine.caps.zoomStops.first(where: { $0.label == ".5" }) {
+                    Button {
+                        engine.macroHint = false
+                        engine.setZoom(macro)
+                    } label: {
+                        Label("Muito perto para esta lente · Usar 0,5×", systemImage: "camera.macro")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 12).padding(.vertical, 7)
+                            .background(Capsule().fill(Color.dcFocus))
+                    }
+                    .buttonStyle(.plain)
+                    .transition(.opacity)
+                }
                 if engine.caps.zoomStops.count > 1 {
                     ZoomPills(stops: engine.caps.zoomStops, multiplier: engine.zoomMultiplier,
                               orientation: iconOrientation) { engine.setZoom($0) }
@@ -520,6 +538,7 @@ struct ContentView: View {
         .padding(.bottom, 8)
         .padding(.top, showPro ? 4 : 30)
         .frame(maxWidth: .infinity)
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
         // Toques na faixa do menu (entre botões) não chegam ao visor: nada de foco sem querer.
         .contentShape(Rectangle())
         .onTapGesture { }
