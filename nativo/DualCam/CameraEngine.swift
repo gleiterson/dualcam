@@ -132,10 +132,12 @@ final class CameraEngine: NSObject, ObservableObject {
     private var manualPanUntil: CFTimeInterval = 0
     private var autoUpdatingPan = false      // main: a mudança de `pan` veio do automático
     private var autoPanPublishCounter = 0
+    private var autoLandscape = false         // protegido por `lock`
+    private var lastFollowTime: CFTimeInterval = 0
 
     /// Liga/desliga o enquadramento automático (só quando a faixa está sendo usada e destravada).
-    func setAutoFrame(_ on: Bool) {
-        lock.lock(); let was = autoFrameOn; autoFrameOn = on; lock.unlock()
+    func setAutoFrame(_ on: Bool, landscape: Bool = false) {
+        lock.lock(); let was = autoFrameOn; autoFrameOn = on; autoLandscape = landscape; lock.unlock()
         if on != was {
             autoFramer.reset()
             log("Enquadramento automático: \(on ? "ligado" : "desligado")")
@@ -1365,11 +1367,20 @@ final class CameraEngine: NSObject, ObservableObject {
     /// Move a faixa suavemente em direção à pessoa (chamado a cada quadro, no dataQueue).
     private func followPerson(_ image: CIImage, layout: CropLayout, current: CGFloat) {
         autoFramer.submit(image)
+        let now = CACurrentMediaTime()
+        let dt = min(max(now - lastFollowTime, 0), 0.1)
+        lastFollowTime = now
         guard let y = autoFramer.currentTarget() else { return }
-        let goal = layout.pan(forDisplayCenterY: y)
+        lock.lock(); let landscape = autoLandscape; lock.unlock()
+        // Em pé (faixa 16:9): rosto um pouco acima do meio, como num enquadramento normal.
+        // Deitado (faixa 9:16): para quem segura, o eixo é o lado a lado → rosto no centro.
+        let goal = layout.pan(placing: y, at: landscape ? 0.5 : 0.42)
         let diff = goal - current
-        guard abs(diff) > 0.025 else { return }                 // zona morta: não fica tremendo
-        let step = max(min(diff * 0.06, 0.012), -0.012)         // suave, com velocidade máxima
+        guard abs(diff) > 0.015 else { return }                 // zona morta: não fica tremendo
+        // Aproxima ~95% em 0,6 s e no máximo 1,5 "faixas" por segundo.
+        let alpha = 1 - exp(-dt / 0.2)
+        let maxStep = 1.5 * dt
+        let step = max(min(diff * alpha, maxStep), -maxStep)
         let next = min(max(current + step, 0), 1)
         lock.lock(); panValue = next; lock.unlock()
         autoPanPublishCounter += 1

@@ -60,6 +60,13 @@ struct CropLayout {
         return bufferSize.width / bufferSize.height
     }
 
+    /// `pan` que deixa o ponto `y` (0...1 da tela) na altura `anchor` da faixa (0 = topo, 1 = base).
+    func pan(placing y: CGFloat, at anchor: CGFloat) -> CGFloat {
+        let h = displayRect(for: bandRect(pan: 0.5)).height
+        guard h < 0.999 else { return 0.5 }
+        return min(max((y - anchor * h) / (1 - h), 0), 1)
+    }
+
     /// Posição vertical (0...1) do dedo no preview → `pan` da faixa.
     func pan(forDisplayCenterY y: CGFloat) -> CGFloat {
         let h = displayRect(for: bandRect(pan: 0.5)).height

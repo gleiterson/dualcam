@@ -132,6 +132,7 @@ enum ClipMaker {
     enum Job: Equatable {
         case clip(Double)     // trecho em volta de uma marca
         case split            // uma parte para cada trecho entre as marcas
+        case between(Double, Double)  // só o trecho de uma marca até outra
     }
 
     /// Trechos (em segundos) que um pedido gera.
@@ -139,6 +140,9 @@ enum ClipMaker {
         switch job {
         case .clip(let t):
             let start = max(0, t - seconds), end = min(duration, t + seconds)
+            return end - start >= 0.5 ? [start...end] : []
+        case .between(let a, let b):
+            let start = max(0, min(a, b)), end = min(duration, max(a, b))
             return end - start >= 0.5 ? [start...end] : []
         case .split:
             let cuts = markers.filter { $0 > 0.5 && $0 < duration - 0.5 }.sorted()
@@ -154,6 +158,9 @@ enum ClipMaker {
             return "\(base)_clipe_\(s / 60)m\(String(format: "%02d", s % 60))s.\(ext)"
         case .split:
             return "\(base)_parte\(index + 1).\(ext)"
+        case .between(let a, let b):
+            func t(_ v: Double) -> String { let s = Int(v.rounded(.down)); return "\(s / 60)m\(String(format: "%02d", s % 60))s" }
+            return "\(base)_trecho_\(t(a))-\(t(b)).\(ext)"
         }
     }
 

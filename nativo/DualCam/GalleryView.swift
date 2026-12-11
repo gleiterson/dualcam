@@ -207,6 +207,15 @@ struct AssetViewer: View {
                     Button("Clipe da marca \(i + 1) · \(MarkerChips.text(t))") { request(.clip(t)) }
                 }
             }
+            if marks.count >= 2 {
+                Section("Salvar trecho entre marcas") {
+                    ForEach(0..<(marks.count - 1), id: \.self) { i in
+                        Button("Marca \(i + 1) → \(i + 2) · \(MarkerChips.text(marks[i]))–\(MarkerChips.text(marks[i + 1]))") {
+                            request(.between(marks[i], marks[i + 1]))
+                        }
+                    }
+                }
+            }
             Button {
                 request(.split)
             } label: {
