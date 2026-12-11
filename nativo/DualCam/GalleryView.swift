@@ -116,6 +116,8 @@ struct AssetViewer: View {
     @State private var askBoth = false
     @State private var working = false
     @State private var resultText: String?
+    @State private var showCuts = false
+    @State private var chosenJob: ClipMaker.Job?
 
     var body: some View {
         NavigationStack {
@@ -182,7 +184,16 @@ struct AssetViewer: View {
             shareURL = await PhotoLibrary.exportFile(for: asset)
         }
         .onDisappear { player?.pause() }
-        .confirmationDialog("Cortar qual vídeo?", isPresented: $askBoth, titleVisibility: .visible) {
+        .sheet(isPresented: $showCuts, onDismiss: {
+            // Escolheu um corte: segue depois que a lista fecha.
+            if let job = chosenJob {
+                chosenJob = nil
+                request(job)
+            }
+        }) {
+            cutSheet
+        }
+                .confirmationDialog("Cortar qual vídeo?", isPresented: $askBoth, titleVisibility: .visible) {
             Button("Só este (\(Self.format(asset)))") { if let job = pendingJob { run(job, both: false) } }
             if let sibling {
                 Button("Este e o \(Self.format(sibling)) também") { if let job = pendingJob { run(job, both: true) } }
@@ -201,26 +212,8 @@ struct AssetViewer: View {
     // MARK: Cortes nas marcas
 
     private var cutMenu: some View {
-        Menu {
-            Section("Salvar clipe (\(SettingsStore.saved().clipSeconds) s antes e depois)") {
-                ForEach(Array(marks.enumerated()), id: \.offset) { i, t in
-                    Button("Clipe da marca \(i + 1) · \(MarkerChips.text(t))") { request(.clip(t)) }
-                }
-            }
-            if marks.count >= 2 {
-                Section("Salvar trecho entre marcas") {
-                    ForEach(0..<(marks.count - 1), id: \.self) { i in
-                        Button("Marca \(i + 1) → \(i + 2) · \(MarkerChips.text(marks[i]))–\(MarkerChips.text(marks[i + 1]))") {
-                            request(.between(marks[i], marks[i + 1]))
-                        }
-                    }
-                }
-            }
-            Button {
-                request(.split)
-            } label: {
-                Label("Dividir o vídeo nas marcas (\(marks.count + 1) partes)", systemImage: "square.split.2x1")
-            }
+        Button {
+            showCuts = true
         } label: {
             Image(systemName: "scissors")
                 .font(.system(size: 15, weight: .semibold))
@@ -228,8 +221,59 @@ struct AssetViewer: View {
                 .frame(width: 40, height: 32)
                 .background(Capsule().fill(Color.white))
         }
+        .buttonStyle(.plain)
         .accessibilityLabel("Cortar nas marcas")
         .disabled(working)
+    }
+
+    /// Lista de cortes (rola, cabe qualquer quantidade de marcas).
+    private var cutSheet: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(Array(marks.enumerated()), id: \.offset) { i, t in
+                        cutRow("Marca \(i + 1)", detail: MarkerChips.text(t), icon: "bookmark.fill") { chosenJob = .clip(t) }
+                    }
+                } header: {
+                    Text("Clipe em volta da marca")
+                } footer: {
+                    Text("\(SettingsStore.saved().clipSeconds) s antes e depois. Dá para mudar em Ajustes › Clipe do marcador.")
+                }
+                if marks.count >= 2 {
+                    Section("Trecho entre marcas") {
+                        ForEach(0..<(marks.count - 1), id: \.self) { i in
+                            cutRow("Marca \(i + 1) → \(i + 2)",
+                                   detail: "\(MarkerChips.text(marks[i]))–\(MarkerChips.text(marks[i + 1]))",
+                                   icon: "arrow.left.and.right") { chosenJob = .between(marks[i], marks[i + 1]) }
+                        }
+                    }
+                }
+                Section {
+                    cutRow("Dividir o vídeo nas marcas", detail: "\(marks.count + 1) partes", icon: "square.split.2x1") {
+                        chosenJob = .split
+                    }
+                }
+            }
+            .navigationTitle("Cortar")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { Button("Fechar") { showCuts = false } }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func cutRow(_ title: String, detail: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button {
+            action()
+            showCuts = false
+        } label: {
+            HStack {
+                Label(title, systemImage: icon)
+                Spacer()
+                Text(detail).monospacedDigit().foregroundStyle(.secondary)
+            }
+        }
     }
 
     private func request(_ job: ClipMaker.Job) {

@@ -10,7 +10,9 @@ final class AutoFramer {
     private var busy = false
     private var lastRun: CFTimeInterval = 0
     /// Centro vertical da pessoa (0 = topo do quadro, 1 = base) e quando foi visto.
-    private var target: CGFloat?
+    /// Alvo: centro do rosto e topo da cabeça (0 = topo do quadro, 1 = base).
+    struct Target { var center: CGFloat; var headTop: CGFloat }
+    private var target: Target?
     private var targetTime: CFTimeInterval = 0
 
     /// Manda um quadro para análise (no máximo ~14 por segundo, um por vez).
@@ -32,19 +34,24 @@ final class AutoFramer {
             let handler = VNImageRequestHandler(ciImage: small, options: [:])
             do { try handler.perform([faces, bodies]) } catch { return }
             self.lock.lock()
-            let previous = self.target
+            let previous = self.target?.center
             self.lock.unlock()
 
             // 1º: o rosto (mais preciso). 2º: a parte de cima do corpo (pessoa de costas ou longe).
-            var y: CGFloat?
+            // O retângulo do rosto do Vision vai das sobrancelhas ao queixo: a testa e o cabelo
+            // ficam acima dele (~45% da altura do rosto).
+            var found: Target?
             if let face = Self.best(faces.results?.map(\.boundingBox) ?? [], near: previous) {
-                y = 1 - face.midY                                   // centro do rosto
+                let top = 1 - face.maxY, bottom = 1 - face.minY
+                let headTop = top - face.height * 0.45
+                found = Target(center: (headTop + bottom) / 2, headTop: headTop)
             } else if let body = Self.best(bodies.results?.map(\.boundingBox) ?? [], near: previous) {
-                y = 1 - (body.maxY - body.height * 0.18)            // onde costuma estar o rosto
+                let headTop = 1 - body.maxY
+                found = Target(center: headTop + body.height * 0.15, headTop: headTop)
             }
-            guard let y else { return }
+            guard let found else { return }
             self.lock.lock()
-            self.target = min(max(y, 0), 1)
+            self.target = Target(center: min(max(found.center, 0), 1), headTop: min(max(found.headTop, 0), 1))
             self.targetTime = CACurrentMediaTime()
             self.lock.unlock()
         }
@@ -62,7 +69,7 @@ final class AutoFramer {
     }
 
     /// Último alvo visto há pouco (some depois de 1,5 s sem ver ninguém: a faixa fica parada).
-    func currentTarget() -> CGFloat? {
+    func currentTarget() -> Target? {
         lock.lock(); defer { lock.unlock() }
         guard let target, CACurrentMediaTime() - targetTime < 1.0 else { return nil }
         return target

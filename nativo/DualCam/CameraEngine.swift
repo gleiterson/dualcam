@@ -1370,11 +1370,19 @@ final class CameraEngine: NSObject, ObservableObject {
         let now = CACurrentMediaTime()
         let dt = min(max(now - lastFollowTime, 0), 0.1)
         lastFollowTime = now
-        guard let y = autoFramer.currentTarget() else { return }
+        guard let t = autoFramer.currentTarget() else { return }
         lock.lock(); let landscape = autoLandscape; lock.unlock()
-        // Em pé (faixa 16:9): rosto um pouco acima do meio, como num enquadramento normal.
-        // Deitado (faixa 9:16): para quem segura, o eixo é o lado a lado → rosto no centro.
-        let goal = layout.pan(placing: y, at: landscape ? 0.5 : 0.42)
+        let goal: CGFloat
+        if landscape {
+            // Deitado (faixa 9:16): para quem segura, o eixo é o lado a lado → cabeça no centro.
+            goal = layout.pan(placing: t.center, at: 0.5)
+        } else {
+            // Em pé (faixa 16:9): cabeça um pouco acima do meio e sempre com um respiro
+            // acima do cabelo (nada de cortar a testa quando o rosto está perto).
+            let centered = layout.pan(placing: t.center, at: 0.45)
+            let headroom = layout.pan(placing: t.headTop, at: 0.08)
+            goal = min(centered, headroom)
+        }
         let diff = goal - current
         guard abs(diff) > 0.015 else { return }                 // zona morta: não fica tremendo
         // Aproxima ~95% em 0,6 s e no máximo 1,5 "faixas" por segundo.
