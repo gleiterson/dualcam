@@ -26,4 +26,6 @@ e **falha o build** se o erro voltar.
 - **Faixa azul:** anda junto com o dedo (não pula para onde o dedo encostou).
 - **Miniatura ao vivo:** removida nas câmeras do mesmo lado; volta só no modo frente + trás.
 - **Botão de gravar:** sempre no centro exato da tela, gravando ou não (como na Câmera do iPhone).
+- **Botões físicos:** volume + e o botão Controle da Câmera gravam/param (foto no modo Foto), como na Câmera do iPhone; volume − faz o mesmo, mas gravando marca o momento.
+- **Cadeado da faixa:** fica no canto direito da barra durante a gravação. Avaliado colocar na faixa (P6) e descartado: atrapalharia o toque de foco e o arrasto e poluiria o visor.
 - **Revisão:** não abre durante uma gravação; aparece sozinha nos 3 primeiros takes.

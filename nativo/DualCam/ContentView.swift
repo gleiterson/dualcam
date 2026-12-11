@@ -213,6 +213,15 @@ struct ContentView: View {
 
     // MARK: Ações
 
+    /// Volume +: grava/para (e tira foto no modo Foto), como na Câmera do iPhone. Volume −: igual, mas gravando marca o momento.
+    private func hardwareButton(secondary: Bool) {
+        if secondary && engine.isRecording {
+            engine.addMarker()
+        } else {
+            mainAction()
+        }
+    }
+
     private func mainAction() {
         guard !engine.isBusy, !showSettings, !showGallery, !showPaywall, !engine.cameraDenied,
               engine.review == nil else { return }
@@ -258,7 +267,7 @@ struct ContentView: View {
         ZStack(alignment: .top) {
             Color.black
 
-            CameraPreview(engine: engine, configVersion: engine.configVersion, onHardwareButton: mainAction)
+            CameraPreview(engine: engine, configVersion: engine.configVersion, onHardwareButton: hardwareButton)
                 .overlay {
                     switchCover
                 }

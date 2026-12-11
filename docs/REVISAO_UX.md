@@ -38,7 +38,7 @@ Caminhos relativos a `nativo/DualCam/`. Esforço e impacto: B = baixo, M = médi
 | P3 | A revisão depois de gravar vem desligada: o usuário nunca vê os dois vídeos lado a lado | Mostrar a revisão nos 1–3 primeiros takes, mesmo com a opção desligada | B | A |
 | P4 | A dica "Arraste a faixa azul" só aparece depois que a gravação começa (tarde demais), em toda gravação, e não gira com o celular deitado | Mostrar antes de gravar, só nas 2–3 primeiras vezes; girar com o aparelho | B | A |
 | P5 | O pedido de acesso ao Fotos é "ler toda a biblioteca" e aparece no fim do primeiro take; muita gente nega | Pedir só "adicionar" para salvar e deixar o acesso total para o álbum do app; explicar antes do pedido (testar: o álbum FlowTake precisa de leitura) | M | M |
-| P6 | Diferenças em relação à Câmera do iPhone: durante a gravação, o cadeado da faixa fica onde normalmente está "virar câmera"; os modos não mudam deslizando; grafia dos modos diferente entre câmera ("SÓ 9:16") e paywall ("Só 9:16") | Levar o cadeado para perto da faixa; padronizar a grafia | M | M |
+| P6 (descartado) | Diferenças em relação à Câmera do iPhone: durante a gravação, o cadeado da faixa fica onde normalmente está "virar câmera"; os modos não mudam deslizando; grafia dos modos diferente entre câmera ("SÓ 9:16") e paywall ("Só 9:16") | Levar o cadeado para perto da faixa; padronizar a grafia | M | M |
 | P7 | Visor do álbum: sem título (formato/duração), sem alternar para o outro formato, sem apagar só um formato, sem deslizar para o próximo; álbum vazio sem chamada para ação | Título "9:16 · 0:42", alternância 9:16/16:9, menu com "Apagar este"; vazio com "Gravar meu primeiro take" | M | M |
 | P8 | Mistura de "Enviar" e "Compartilhar" | Escolher um termo e usar em todo o app | B | B |
 
@@ -71,6 +71,8 @@ Caminhos relativos a `nativo/DualCam/`. Esforço e impacto: B = baixo, M = médi
 | A3 | Textos com tamanho fixo (muitos de 9–11 pt) não crescem com a fonte do iPhone; branco a 75% sobre o vídeo tem pouco contraste | Estilos de texto do sistema, com limite na câmera; fundo nos textos sobre o vídeo | M | M |
 | A4 | Áreas de toque menores que 44 pt (lanterna e engrenagem 40 pt, pílula 34 pt, "X" do Pro 30 pt) | Área de toque de 44 pt, mesmo mantendo o desenho | B | M |
 | A5 | Barra de escolhas dos Ajustes com fonte fixa e sem nome do grupo para o VoiceOver; miniaturas do álbum e da revisão sem descrição; marcas lidas como "Ir para a marca em 0:12" | Fonte do sistema; nomes como "Resolução", "Vídeo 9:16, 0:42", "Marca 1, 12 segundos" | B | M |
+
+**Nota (dez/2026):** P6 avaliado e descartado — o cadeado na faixa atrapalharia o foco e o arrasto e poluiria o visor; o pulo da faixa já foi resolvido pelo U1. Ver docs/ERROS_CONHECIDOS.md.
 
 ## 5. Pontos em que a revisão discordou do que já foi validado
 

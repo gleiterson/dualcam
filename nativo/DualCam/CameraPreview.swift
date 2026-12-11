@@ -7,8 +7,8 @@ struct CameraPreview: UIViewRepresentable {
     let engine: CameraEngine
     /// Muda a cada reconfiguração (troca de câmera), para reaplicar a rotação do preview.
     var configVersion: Int = 0
-    /// Chamado quando um botão de volume (ou o botão Câmera) é apertado.
-    var onHardwareButton: (() -> Void)?
+    /// Botão físico apertado: `false` = volume + / botão Controle da Câmera; `true` = volume −.
+    var onHardwareButton: ((Bool) -> Void)?
 
     func makeUIView(context: Context) -> PreviewUIView {
         let view = PreviewUIView()
@@ -17,7 +17,7 @@ struct CameraPreview: UIViewRepresentable {
         view.previewLayer.videoGravity = .resizeAspectFill
         engine.previewLayer = view.previewLayer
         view.engine = engine
-        view.installCaptureButtons { context.coordinator.fire() }
+        view.installCaptureButtons { secondary in context.coordinator.fire(secondary) }
         return view
     }
 
@@ -31,8 +31,8 @@ struct CameraPreview: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     final class Coordinator {
-        var action: (() -> Void)?
-        func fire() { action?() }
+        var action: ((Bool) -> Void)?
+        func fire(_ secondary: Bool) { action?(secondary) }
     }
 }
 
@@ -68,12 +68,14 @@ final class PreviewUIView: UIView {
         engine?.applyPreviewRotation()
     }
 
-    /// Botões de volume / botão Câmera disparam a gravação (iOS 17.2+).
-    func installCaptureButtons(_ handler: @escaping () -> Void) {
+    /// Botões físicos (iOS 17.2+), como na Câmera do iPhone. Volume + e o botão Controle da Câmera
+    /// são o "principal"; volume − é o "secundário" (gravando, marca o momento).
+    /// Controles Bluetooth e a haste dos AirPods chegam pelo mesmo caminho.
+    func installCaptureButtons(_ handler: @escaping (Bool) -> Void) {
         if #available(iOS 17.2, *) {
-            let interaction = AVCaptureEventInteraction { event in
-                if event.phase == .ended { handler() }
-            }
+            let interaction = AVCaptureEventInteraction(
+                primary: { event in if event.phase == .ended { handler(false) } },
+                secondary: { event in if event.phase == .ended { handler(true) } })
             interaction.isEnabled = true
             addInteraction(interaction)
         }
