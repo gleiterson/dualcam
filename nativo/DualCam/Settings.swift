@@ -60,10 +60,10 @@ enum StabilizationChoice: String, CaseIterable, Identifiable, Codable {
 
     var note: String {
         switch self {
-        case .off: return "Sem estabilização: imagem inteira, sem recorte extra."
-        case .standard: return "Suaviza tremores leves com pouco recorte."
-        case .cinematic: return "Mais suave para andar filmando; recorta um pouco mais."
-        case .cinematicExtended: return "A mais forte do iPhone, para caminhar e correr; recorta mais."
+        case .off: return "Imagem inteira, sem suavizar."
+        case .standard: return "Suaviza tremores leves."
+        case .cinematic: return "Mais suave; recorta um pouco."
+        case .cinematicExtended: return "A mais forte, para andar e correr."
         }
     }
 }
@@ -94,9 +94,9 @@ enum QualityChoice: String, CaseIterable, Identifiable, Codable {
 
     var note: String {
         switch self {
-        case .low: return "Arquivos menores, bom para redes sociais."
-        case .medium: return "Equilibrado entre qualidade e espaço."
-        case .high: return "Mais detalhe para editar; arquivos bem maiores."
+        case .low: return "Arquivos menores."
+        case .medium: return "Equilíbrio entre detalhe e espaço."
+        case .high: return "Mais detalhe; arquivos maiores."
         }
     }
 }

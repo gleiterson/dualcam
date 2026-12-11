@@ -9,7 +9,7 @@ struct OnboardingView: View {
     private let pages: [(icon: String?, title: String, text: String)] = [
         (nil, "Um take. Dois vídeos.",
          "Cada gravação gera um vídeo vertical e um horizontal da mesma cena, prontos no álbum FlowTake."),
-        ("rectangle.portrait", "Amarelo e azul",
+        ("frames", "Amarelo e azul",
          "Em pé, a moldura amarela é o 9:16, para Reels, TikTok e Shorts. A faixa azul é o 16:9, para o YouTube. Arraste a faixa azul para escolher o que entra no 16:9."),
         ("bookmark.fill", "Marque e corte depois",
          "Gravando, toque no marcador nos momentos bons. No álbum, a tesoura transforma as marcas em clipes prontos para postar."),
@@ -23,7 +23,9 @@ struct OnboardingView: View {
                     ForEach(pages.indices, id: \.self) { i in
                         VStack(spacing: 22) {
                             Spacer(minLength: 0)
-                            if let icon = pages[i].icon {
+                            if pages[i].icon == "frames" {
+                                FramesIcon().frame(height: 140)
+                            } else if let icon = pages[i].icon {
                                 Image(systemName: icon)
                                     .font(.system(size: 54, weight: .semibold))
                                     .foregroundStyle(i == 1 ? Color.dcCyan : Color.dcAmber)
@@ -76,5 +78,21 @@ struct OnboardingView: View {
             }
         }
         .preferredColorScheme(.dark)
+    }
+}
+
+/// Como o visor: moldura amarela (9:16) com a faixa azul (16:9) dentro.
+struct FramesIcon: View {
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(Color.dcAmber, lineWidth: 5)
+                .frame(width: 76, height: 135)
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(Color.dcCyan.opacity(0.25))
+                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(Color.dcCyan, lineWidth: 4))
+                .frame(width: 66, height: 37)
+        }
+        .accessibilityHidden(true)
     }
 }

@@ -16,6 +16,7 @@ struct ContentView: View {
     @AppStorage("flowtake.onboarded") private var onboarded = false
     @AppStorage("flowtake.bandHints") private var bandHints = 0
     @State private var showIntro = false
+    @State private var shutterFlash = false
 
     @State private var showSettings = false
     @State private var showGallery = false
@@ -198,12 +199,18 @@ struct ContentView: View {
         if engine.isRecording {
             engine.stopRecording()
         } else if settings.mode == .photo {
+            flashShutter()
             engine.takePhoto(mode: .dual, orientation: motion.orientation)
         } else {
             engine.startRecording(orientation: motion.orientation)
         }
     }
 
+
+    private func flashShutter() {
+        shutterFlash = true
+        withAnimation(.easeOut(duration: 0.18).delay(0.06)) { shutterFlash = false }
+    }
 
     /// A faixa segue a pessoa: ligado nos Ajustes, faixa em uso e destravada, fora do painel Pro.
     private var autoFrameActive: Bool {
@@ -234,6 +241,11 @@ struct ContentView: View {
             CameraPreview(engine: engine, configVersion: engine.configVersion, onHardwareButton: mainAction)
                 .overlay {
                     switchCover
+                }
+                .overlay {
+                    // Retorno visual da foto, como na Câmera do iPhone.
+                    Color.black.opacity(shutterFlash ? 0.85 : 0)
+                        .allowsHitTesting(false)
                 }
                 .overlay {
                     ViewfinderOverlay(
@@ -525,6 +537,7 @@ struct ContentView: View {
         HStack(spacing: 0) {
             HStack(spacing: 12) {
                 RoundIconButton(systemName: "camera.fill") {
+                    flashShutter()
                     engine.takePhoto(mode: settings.mode == .photo ? .dual : settings.mode, orientation: engine.recordingOrientation)
                 }
                 .followsDevice(iconOrientation)

@@ -112,7 +112,7 @@ struct AssetViewer: View {
     @State private var marks: [Double] = []
     @State private var sibling: PHAsset?
     @State private var pendingJob: ClipMaker.Job?
-    @State private var askBoth = false
+    @AppStorage("flowtake.cutBoth") private var cutBoth = false
     @State private var working = false
     @State private var resultText: String?
     @State private var showCuts = false
@@ -168,6 +168,9 @@ struct AssetViewer: View {
                     ProgressView()
                 }
             }
+            .navigationTitle(viewerTitle)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { Button("Fechar") { dismiss() } }
                 ToolbarItem(placement: .topBarTrailing) {
@@ -220,15 +223,6 @@ struct AssetViewer: View {
         }) {
             cutSheet
         }
-                .confirmationDialog("Cortar qual vídeo?", isPresented: $askBoth, titleVisibility: .visible) {
-            Button("Só este (\(Self.format(asset)))") { if let job = pendingJob { run(job, both: false) } }
-            if let sibling {
-                Button("Este e o \(Self.format(sibling)) também") { if let job = pendingJob { run(job, both: true) } }
-            }
-            Button("Cancelar", role: .cancel) {}
-        } message: {
-            Text("Os cortes viram vídeos novos no álbum. O original não muda.")
-        }
         .alert("Cortes", isPresented: Binding(get: { resultText != nil }, set: { if !$0 { resultText = nil } })) {
             if !lastCuts.isEmpty {
                 Button("Enviar") { shareItems = lastCuts }
@@ -268,6 +262,17 @@ struct AssetViewer: View {
         }
         return NavigationStack {
             List {
+                // Escolhe aqui (e fica lembrado) se corta só este vídeo ou os dois formatos.
+                if let sibling {
+                    Section {
+                        ChoiceBar(options: [false, true], selection: $cutBoth) {
+                            $0 ? "Os dois formatos" : "Só este (\(Self.format(asset)))"
+                        }
+                        .accessibilityLabel("Cortar qual vídeo")
+                    } footer: {
+                        Text(cutBoth ? "Os cortes saem em \(Self.format(asset)) e \(Self.format(sibling))." : "O original não muda.")
+                    }
+                }
                 Section {
                     Toggle(isOn: $cutMargin) {
                         Label("Margem de \(secs) s", systemImage: "arrow.left.and.right.square")
@@ -340,7 +345,7 @@ struct AssetViewer: View {
 
     private func request(_ job: ClipMaker.Job) {
         pendingJob = job
-        if sibling != nil { askBoth = true } else { run(job, both: false) }
+        run(job, both: cutBoth && sibling != nil)
     }
 
     private func run(_ job: ClipMaker.Job, both: Bool) {
@@ -392,6 +397,14 @@ struct AssetViewer: View {
             working = false
             resultText = message
         }
+    }
+
+    /// "9:16 · 0:42" no alto do visor.
+    private var viewerTitle: String {
+        let f = Self.format(asset)
+        guard asset.mediaType == .video else { return "Foto \(f)" }
+        let s = Int(asset.duration.rounded())
+        return "\(f) · \(s / 60):\(String(format: "%02d", s % 60))"
     }
 
     /// Apaga as cópias temporárias dos cortes (já estão salvos no álbum).
