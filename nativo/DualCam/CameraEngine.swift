@@ -898,15 +898,31 @@ final class CameraEngine: NSObject, ObservableObject {
         focus(atDisplayPoint: p)
         manual.aeafLocked = true
         sessionQueue.async { self.lockedOnSession = true }
-        // Dá tempo de o foco e a exposição acertarem no ponto antes de travar.
-        sessionQueue.asyncAfter(deadline: .now() + 0.6) {
-            guard self.lockedOnSession else { return }
+        // Trava só depois que o foco e a exposição terminarem de acertar no ponto
+        // (travar no meio da busca deixava a imagem fosca). Limite de 2,5 s.
+        let started = CFAbsoluteTimeGetCurrent()
+        func tryLock() {
+            guard self.lockedOnSession, let camera = self.device else { return }
+            let elapsed = CFAbsoluteTimeGetCurrent() - started
+            let busy = camera.isAdjustingFocus || camera.isAdjustingExposure
+            if elapsed < 0.3 || (busy && elapsed < 2.5) {
+                self.sessionQueue.asyncAfter(deadline: .now() + 0.1) { tryLock() }
+                return
+            }
             self.withDevice { camera in
                 if camera.isExposureModeSupported(.locked) { camera.exposureMode = .locked }
                 if camera.isFocusModeSupported(.locked) { camera.focusMode = .locked }
-                log("AE/AF travado no ponto: exposição \(camera.exposureMode == .locked ? "travada" : "livre") • foco \(camera.focusMode == .locked ? "travado" : "livre")")
+                log("AE/AF travado no ponto em \(Int(elapsed * 1000)) ms\(busy ? " (ainda ajustando)" : ""): lente \(String(format: "%.2f", camera.lensPosition)) • \(camera.localizedName) • foco mínimo \(camera.minimumFocusDistance) mm")
+                // Lente no limite de perto: o objeto está mais perto do que esta lente foca.
+                // A Câmera do iPhone troca sozinha para a ultra-angular (macro); no PRO a lente é fixa.
+                if camera.lensPosition <= 0.02, self.config.manualLens, self.currentStopLabel != ".5" {
+                    DispatchQueue.main.async {
+                        self.flash("Muito perto para esta lente: use 0,5× ou o PRO em Auto")
+                    }
+                }
             }
         }
+        sessionQueue.async { tryLock() }
         flash("Bloqueio AE/AF")
     }
 
