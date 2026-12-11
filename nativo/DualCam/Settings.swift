@@ -132,7 +132,6 @@ struct CaptureSettings: Codable, Equatable {
     var stabilization: StabilizationChoice = .standard
     var quality: QualityChoice = .medium
     var fileFormat: FileFormat = .mp4
-    var liveMini = true
     var formatLabels = true
     var socialGuide: SocialGuide = .off
     /// Clipe do marcador: segundos antes e depois da marca (3 ou 5).
@@ -162,7 +161,6 @@ struct CaptureSettings: Codable, Equatable {
         stabilization = (try? c.decodeIfPresent(StabilizationChoice.self, forKey: .stabilization)) ?? d.stabilization
         quality = (try? c.decodeIfPresent(QualityChoice.self, forKey: .quality)) ?? d.quality
         fileFormat = (try? c.decodeIfPresent(FileFormat.self, forKey: .fileFormat)) ?? d.fileFormat
-        liveMini = (try? c.decodeIfPresent(Bool.self, forKey: .liveMini)) ?? d.liveMini
         formatLabels = (try? c.decodeIfPresent(Bool.self, forKey: .formatLabels)) ?? d.formatLabels
         socialGuide = (try? c.decodeIfPresent(SocialGuide.self, forKey: .socialGuide)) ?? d.socialGuide
         clipSeconds = (try? c.decodeIfPresent(Int.self, forKey: .clipSeconds)) ?? d.clipSeconds

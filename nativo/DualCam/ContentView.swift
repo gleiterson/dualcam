@@ -466,9 +466,15 @@ struct ContentView: View {
                 }
             }
             if engine.caps.supportsLock {
+                // Como na Câmera do iPhone: segura para travar; um toque destrava.
                 ShortcutTile(title: "AE/AF", value: engine.manual.aeafLocked ? "Travado" : "Auto",
-                             active: engine.manual.aeafLocked) {
-                    engine.toggleAEAFLock()
+                             active: engine.manual.aeafLocked,
+                             onLongPress: { if !engine.manual.aeafLocked { engine.toggleAEAFLock(); engine.flash("Exposição e foco travados") } }) {
+                    if engine.manual.aeafLocked {
+                        engine.toggleAEAFLock()
+                    } else {
+                        engine.flash("Toque e segure para travar exposição e foco")
+                    }
                 }
             }
             ShortcutTile(title: "PRO", value: settings.manualLens ? "Manual" : "Auto", active: settings.manualLens) {

@@ -10,6 +10,14 @@ func openPhotosApp() {
     }
 }
 
+/// Abre o app Arquivos direto na pasta de gravações do FlowTake (usada quando não há acesso ao Fotos).
+func openRecordingsFolder() {
+    let path = RecordingFiles.folder.path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ""
+    if let url = URL(string: "shareddocuments://" + path) {
+        UIApplication.shared.open(url)
+    }
+}
+
 // MARK: - Miniatura carregada em segundo plano
 
 struct ThumbnailView: View {
@@ -106,6 +114,8 @@ struct AssetThumbnail: View {
 /// Abre um vídeo ou foto do álbum.
 struct AssetViewer: View {
     let asset: PHAsset
+    /// Abrir outro item do álbum (o outro formato do mesmo take).
+    var onOpen: ((PHAsset) -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var player: AVPlayer?
     @State private var image: UIImage?
@@ -174,6 +184,23 @@ struct AssetViewer: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { Button("Fechar") { dismiss() } }
                 ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        if let sibling {
+                            Button {
+                                onOpen?(sibling)
+                                dismiss()
+                            } label: { Label("Ver o \(Self.format(sibling))", systemImage: "rectangle.2.swap") }
+                        }
+                        Button(role: .destructive) {
+                            Task { if await PhotoLibrary.delete([asset]) { dismiss() } }
+                        } label: {
+                            Label("Apagar só este \(Self.format(asset))", systemImage: "trash")
+                        }
+                    } label: { Image(systemName: "ellipsis.circle") }
+                    .accessibilityLabel("Mais opções")
+                    .disabled(working)
+                }
+                ToolbarItem(placement: .topBarTrailing) {
                     // O original só é copiado quando a pessoa toca em Enviar (vídeos 4K pesam GBs).
                     if preparingShare {
                         ProgressView()
@@ -192,11 +219,11 @@ struct AssetViewer: View {
             }
         }
         .task {
+            let name = PHAssetResource.assetResources(for: asset).first?.originalFilename
+            if let name { tint = MarkerStore.color(forFilename: name) }
             if asset.mediaType == .video {
-                if let name = PHAssetResource.assetResources(for: asset).first?.originalFilename {
-                    tint = MarkerStore.color(forFilename: name)
+                if let name {
                     marks = MarkerStore.markers(forFilename: name)
-                    if !marks.isEmpty { sibling = await Self.findSibling(of: asset, name: name) }
                 }
                 if let item = await PhotoLibrary.playerItem(for: asset) {
                     let p = AVPlayer(playerItem: item)
@@ -207,6 +234,8 @@ struct AssetViewer: View {
             } else {
                 image = await PhotoLibrary.fullImage(for: asset)
             }
+            // O outro formato do mesmo take: para "Ver o 16:9" e para cortar os dois.
+            if let name { sibling = await Self.findSibling(of: asset, name: name) }
         }
         .interactiveDismissDisabled(working)
         .sheet(isPresented: Binding(get: { !shareItems.isEmpty }, set: { if !$0 { shareItems = [] } }),
@@ -421,9 +450,10 @@ struct AssetViewer: View {
     private static func findSibling(of asset: PHAsset, name: String) async -> PHAsset? {
         let key = MarkerStore.key(forFilename: name)
         let id = asset.localIdentifier
+        let mediaType = asset.mediaType
         return await Task.detached(priority: .userInitiated) {
             PhotoLibrary.fetchAssets().first { other in
-                guard other.localIdentifier != id, other.mediaType == .video,
+                guard other.localIdentifier != id, other.mediaType == mediaType,
                       let n = PHAssetResource.assetResources(for: other).first?.originalFilename else { return false }
                 return MarkerStore.key(forFilename: n) == key
             }
@@ -456,12 +486,27 @@ struct GalleryView: View {
                         Button("Abrir Ajustes do iPhone") {
                             if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                         }
+                        Text("Enquanto isso, as gravações ficam em Arquivos › No meu iPhone › FlowTake › Gravações.")
+                            .font(.footnote)
+                            .multilineTextAlignment(.center)
+                            .foregroundStyle(.secondary)
+                            .padding(.top, 8)
+                        Button("Abrir em Arquivos") { openRecordingsFolder() }
                     }
                     .padding()
                 } else if store.takes.isEmpty {
                     VStack(spacing: 12) {
                         Image(systemName: "film.stack").font(.system(size: 40)).foregroundStyle(.secondary)
                         Text("Nenhuma gravação no álbum FlowTake ainda.").foregroundStyle(.secondary)
+                        Button {
+                            dismiss()
+                        } label: {
+                            Label("Gravar meu primeiro take", systemImage: "record.circle")
+                                .font(.headline)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .foregroundStyle(.black)
+                        .padding(.top, 6)
                     }
                 } else {
                     List {
@@ -486,7 +531,10 @@ struct GalleryView: View {
                     onChange()
                 }
             }) { item in
-                AssetViewer(asset: item.asset)
+                AssetViewer(asset: item.asset) { other in
+                    // Abre o outro formato logo depois que este fecha.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { viewing = IdentifiedAsset(asset: other) }
+                }
             }
             .sheet(isPresented: Binding(get: { !sharing.isEmpty }, set: { if !$0 { sharing = [] } })) {
                 ShareSheet(items: sharing)
@@ -530,6 +578,9 @@ struct GalleryView: View {
                         AssetThumbnail(asset: asset)
                             .frame(width: vertical ? 72 : 128, height: vertical ? 128 : 72)
                             .clipShape(RoundedRectangle(cornerRadius: 8))
+                            .accessibilityLabel(asset.mediaType == .video
+                                ? "Vídeo \(vertical ? "9:16" : "16:9"), \(MarkerChips.spoken(asset.duration))"
+                                : "Foto \(vertical ? "9:16" : "16:9")")
                             .overlay(alignment: .bottomLeading) {
                                 Text("\(vertical ? "9:16" : "16:9") · \(min(asset.pixelWidth, asset.pixelHeight))p")
                                     .font(.system(size: 10, weight: .bold))
@@ -644,6 +695,7 @@ struct ReviewView: View {
                             viewing = item.url
                         } label: {
                             ThumbnailView(url: item.url, maxSide: 400)
+                                .accessibilityLabel("\(item.isVideo ? "Vídeo" : "Foto") \(item.format)")
                                 .frame(width: vertical ? 120 : 190, height: vertical ? 213 : 107)
                                 .clipShape(RoundedRectangle(cornerRadius: 10))
                                 .overlay(alignment: .center) {
@@ -681,9 +733,9 @@ struct ReviewView: View {
                 .buttonStyle(.bordered)
                 Button {
                     dismiss()
-                    if data.savedToPhotos { onOpenGallery() } else { openPhotosApp() }
+                    if data.savedToPhotos { onOpenGallery() } else { openRecordingsFolder() }
                 } label: {
-                    Label(data.savedToPhotos ? "Álbum" : "Fotos", systemImage: "photo.on.rectangle")
+                    Label(data.savedToPhotos ? "Álbum" : "Arquivos", systemImage: data.savedToPhotos ? "photo.on.rectangle" : "folder")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.bordered)

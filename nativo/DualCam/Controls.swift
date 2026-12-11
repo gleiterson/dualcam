@@ -234,11 +234,31 @@ struct ShortcutTile: View {
     let title: String
     let value: String
     var active = false
+    /// Toque longo (ex.: AE/AF trava segurando, como na Câmera do iPhone).
+    var onLongPress: (() -> Void)? = nil
     let action: () -> Void
     @Environment(\.tileOrientation) private var orientation
 
     var body: some View {
-        Button(action: action) {
+        if let onLongPress {
+            label
+                .contentShape(Rectangle())
+                .onTapGesture(perform: action)
+                .onLongPressGesture(minimumDuration: 0.5) {
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    onLongPress()
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityHint("Toque e segure para travar")
+        } else {
+            Button(action: action) { label }
+                .buttonStyle(.plain)
+        }
+    }
+
+    private var label: some View {
+        Group {
             VStack(spacing: 2) {
                 Text(title)
                     .font(.system(size: 9, weight: .bold))
@@ -253,7 +273,6 @@ struct ShortcutTile: View {
             .followsDevice(orientation)
             .glass(radius: 12)
         }
-        .buttonStyle(.plain)
     }
 }
 
@@ -309,5 +328,6 @@ struct ChoiceBar<Value: Hashable>: View {
         }
         .padding(2)
         .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color(.tertiarySystemFill)))
+        .accessibilityElement(children: .contain)
     }
 }

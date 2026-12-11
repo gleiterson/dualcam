@@ -19,15 +19,18 @@ struct SettingsView: View {
             Form {
                 Section {
                     ChoiceBar(options: OutputResolution.allCases, selection: $store.value.resolution) { $0.rawValue }
+                        .accessibilityLabel("Resolução")
 
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Quadros por segundo")
                         ChoiceBar(options: fpsOptions, selection: $store.value.fps) { "\($0)" }
+                            .accessibilityLabel("Quadros por segundo")
                     }
 
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Qualidade")
                         ChoiceBar(options: QualityChoice.allCases, selection: $store.value.quality) { $0.label }
+                            .accessibilityLabel("Qualidade")
                         Text(storageNote)
                             .font(.footnote)
                             .foregroundStyle(.secondary)
@@ -82,6 +85,7 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Margem dos cortes")
                         ChoiceBar(options: [3, 5], selection: $store.value.clipSeconds) { "\($0) s" }
+                            .accessibilityLabel("Margem dos cortes")
                     }
                 } header: {
                     Text("Marcas e cortes")

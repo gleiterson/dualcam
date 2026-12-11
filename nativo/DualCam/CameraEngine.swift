@@ -65,8 +65,12 @@ private struct RecordingPlan {
 
 enum RecordingFiles {
     static var folder: URL {
-        let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Gravacoes", isDirectory: true)
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let url = docs.appendingPathComponent("Gravações", isDirectory: true)
+        let old = docs.appendingPathComponent("Gravacoes", isDirectory: true)   // nome antigo, sem cedilha
+        if FileManager.default.fileExists(atPath: old.path), !FileManager.default.fileExists(atPath: url.path) {
+            try? FileManager.default.moveItem(at: old, to: url)
+        }
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
     }
@@ -1188,7 +1192,7 @@ final class CameraEngine: NSObject, ObservableObject {
             } else {
                 log("Sem acesso ao Fotos: arquivos ficam no app")
             }
-            let message = saved ? "\(what) \(savedWord) no álbum FlowTake" : "\(what) \(keptWord) no app (Arquivos › No meu iPhone › FlowTake)"
+            let message = saved ? "\(what) \(savedWord) no álbum FlowTake" : "\(what) \(keptWord) no app (Arquivos › No meu iPhone › FlowTake › Gravações)"
             let askReview = items.first?.isVideo == true && ReviewPrompt.recordSuccess()
             await MainActor.run {
                 if let thumb { self.lastThumbnail = thumb }

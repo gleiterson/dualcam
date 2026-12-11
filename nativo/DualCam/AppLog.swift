@@ -1,7 +1,8 @@
 import Foundation
 import Combine
 
-/// Log simples: aparece na tela de Logs do app e é gravado em Documents/dualcam-log.txt.
+/// Log simples: aparece na tela de registros do app e é gravado numa pasta interna
+/// (Application Support/FlowTake/registros.txt), fora do app Arquivos.
 /// Como não temos Mac para depurar ao vivo, é por aqui que descobrimos o que deu errado.
 final class AppLog: ObservableObject {
     static let shared = AppLog()
@@ -13,8 +14,10 @@ final class AppLog: ObservableObject {
     private let formatter: DateFormatter
 
     private init() {
+        fileURL = AppFolders.internal.appendingPathComponent("registros.txt")
+        // Nome antigo, que aparecia no app Arquivos.
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        fileURL = docs.appendingPathComponent("dualcam-log.txt")
+        try? FileManager.default.removeItem(at: docs.appendingPathComponent("dualcam-log.txt"))
         formatter = DateFormatter()
         formatter.dateFormat = "HH:mm:ss.SSS"
     }
@@ -50,4 +53,15 @@ final class AppLog: ObservableObject {
 
 func log(_ message: String) {
     AppLog.shared.log(message)
+}
+
+/// Pastas do app.
+enum AppFolders {
+    /// Arquivos internos (marcas, registros): não aparecem no app Arquivos, então ninguém apaga sem querer.
+    static var internal: URL {
+        let url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("FlowTake", isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
 }

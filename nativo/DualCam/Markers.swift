@@ -4,9 +4,19 @@ import AVFoundation
 /// Marcas feitas durante a gravação. Ficam num arquivo do app, ligadas ao nome do take
 /// (os dois vídeos do mesmo take compartilham as marcas).
 enum MarkerStore {
+    /// Pasta interna do app (antes ficava em Documentos e aparecia no app Arquivos).
     private static var fileURL: URL {
-        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let url = AppFolders.internal.appendingPathComponent("marcas.json")
+        let old = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("marcas.json")
+        if FileManager.default.fileExists(atPath: old.path) {
+            if FileManager.default.fileExists(atPath: url.path) {
+                try? FileManager.default.removeItem(at: old)
+            } else {
+                try? FileManager.default.moveItem(at: old, to: url)   // leva as marcas que já existem
+            }
+        }
+        return url
     }
 
     private static func load() -> [String: [Double]] {
@@ -81,7 +91,7 @@ struct MarkerChips: View {
                     Image(systemName: "bookmark.fill")
                         .foregroundStyle(tint)
                         .accessibilityHidden(true)
-                    ForEach(Array(markers.enumerated()), id: \.offset) { _, t in
+                    ForEach(Array(markers.enumerated()), id: \.offset) { i, t in
                         Button { onSelect(t) } label: {
                             Text(Self.text(t))
                                 .font(.system(size: 14, weight: .semibold).monospacedDigit())
@@ -91,13 +101,22 @@ struct MarkerChips: View {
                                 .background(Capsule().fill(tint))
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("Ir para a marca em \(Self.text(t))")
+                        .accessibilityLabel("Marca \(i + 1), \(Self.spoken(t))")
+                        .accessibilityHint("Toca o vídeo a partir daqui")
                     }
                 }
                 .padding(.horizontal, 16)
             }
             .frame(height: 44)
         }
+    }
+
+    /// "1 minuto e 12 segundos" para o VoiceOver.
+    static func spoken(_ t: Double) -> String {
+        let s = Int(t.rounded(.down)), m = s / 60, r = s % 60
+        let sec = r == 1 ? "1 segundo" : "\(r) segundos"
+        guard m > 0 else { return sec }
+        return (m == 1 ? "1 minuto" : "\(m) minutos") + (r > 0 ? " e \(sec)" : "")
     }
 
     static func text(_ t: Double) -> String {
