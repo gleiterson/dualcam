@@ -141,7 +141,12 @@ final class Purchases: ObservableObject {
 
     func buyLifetime() async { if let lifetime { await buy(lifetime) } else { await retryLoad() } }
 
-    func startTrial() async { if let trial { await buy(trial) } else { await retryLoad() } }
+    func startTrial() async {
+        if trial == nil { await refresh() }
+        if let trial { await buy(trial) } else {
+            message = "Não consegui falar com a App Store. Confira a internet e tente de novo."
+        }
+    }
 
     private func retryLoad() async {
         await refresh()

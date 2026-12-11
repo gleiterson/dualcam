@@ -113,26 +113,45 @@ struct PaywallView: View {
                     .font(.headline).foregroundStyle(amber)
                     .frame(maxWidth: .infinity, minHeight: 54)
             } else {
-                Button { Task { await purchases.buyLifetime() } } label: {
-                    VStack(spacing: 2) {
-                        Text("Liberar para sempre · \(purchases.priceText)")
-                            .font(.system(size: 17, weight: .bold))
-                        Text("Pagamento único, sem assinatura")
-                            .font(.system(size: 12, weight: .medium)).opacity(0.75)
-                    }
-                    .foregroundStyle(.black)
-                    .frame(maxWidth: .infinity, minHeight: 58)
-                    .background(RoundedRectangle(cornerRadius: 16).fill(amber))
-                }
-                .buttonStyle(.plain)
-
-                if purchases.canStartTrial {
+                // Quem nunca testou vê primeiro o teste grátis (mesmo sem internet: o toque tenta
+                // carregar a loja de novo); a compra fica como segunda opção.
+                if purchases.access == .notStarted {
                     Button { Task { await purchases.startTrial() } } label: {
-                        Text("Testar grátis por \(Purchases.trialDays) dias")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(maxWidth: .infinity, minHeight: 50)
-                            .background(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.35), lineWidth: 1.5))
+                        VStack(spacing: 2) {
+                            Text("Testar grátis por \(Purchases.trialDays) dias")
+                                .font(.system(size: 17, weight: .bold))
+                            Text("Sem cobrança e sem assinatura")
+                                .font(.system(size: 12, weight: .medium)).opacity(0.75)
+                        }
+                        .foregroundStyle(.black)
+                        .frame(maxWidth: .infinity, minHeight: 58)
+                        .background(RoundedRectangle(cornerRadius: 16).fill(amber))
+                    }
+                    .buttonStyle(.plain)
+
+                    Button { Task { await purchases.buyLifetime() } } label: {
+                        VStack(spacing: 2) {
+                            Text("Liberar para sempre · \(purchases.priceText)")
+                                .font(.system(size: 16, weight: .semibold))
+                            Text("Pagamento único")
+                                .font(.system(size: 12, weight: .medium)).opacity(0.7)
+                        }
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, minHeight: 54)
+                        .background(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.35), lineWidth: 1.5))
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    Button { Task { await purchases.buyLifetime() } } label: {
+                        VStack(spacing: 2) {
+                            Text("Liberar para sempre · \(purchases.priceText)")
+                                .font(.system(size: 17, weight: .bold))
+                            Text("Pagamento único, sem assinatura")
+                                .font(.system(size: 12, weight: .medium)).opacity(0.75)
+                        }
+                        .foregroundStyle(.black)
+                        .frame(maxWidth: .infinity, minHeight: 58)
+                        .background(RoundedRectangle(cornerRadius: 16).fill(amber))
                     }
                     .buttonStyle(.plain)
                 }

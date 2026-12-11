@@ -67,6 +67,15 @@ enum QualityChoice: String, CaseIterable, Identifiable, Codable {
     case high = "Alto"
     var id: String { rawValue }
 
+    /// Nome mostrado ("a qualidade" é feminino); o valor salvo continua o mesmo.
+    var label: String {
+        switch self {
+        case .low: return "Baixa"
+        case .medium: return "Média"
+        case .high: return "Alta"
+        }
+    }
+
     var factor: Double {
         switch self {
         case .low: return 0.6

@@ -26,6 +26,7 @@ struct ViewfinderOverlay: View {
     var onPinch: ((CGFloat, Bool) -> Void)? = nil
     var onPanEnded: (() -> Void)?
 
+    @State private var dragStartPan: CGFloat?
     @State private var focusPoint: CGPoint?
     @State private var focusToken = 0
     @State private var pinching = false
@@ -104,12 +105,20 @@ struct ViewfinderOverlay: View {
             .frame(width: size.width, height: size.height)
             .contentShape(Rectangle())
             .gesture(
-                DragGesture(minimumDistance: 8)
+                // A faixa anda junto com o dedo (não pula para onde ele encostou);
+                // gravando, pede um arrasto mais longo para um toque de foco não virar salto.
+                DragGesture(minimumDistance: isRecording ? 16 : 8)
                     .onChanged { value in
                         guard canPan, !pinching, size.height > 0 else { return }
-                        pan = layout.pan(forDisplayCenterY: value.location.y / size.height)
+                        let start = dragStartPan ?? pan
+                        if dragStartPan == nil { dragStartPan = start }
+                        let delta = layout.panDelta(forDisplayDY: value.translation.height / size.height)
+                        pan = min(max(start + delta, 0), 1)
                     }
-                    .onEnded { _ in onPanEnded?() }
+                    .onEnded { _ in
+                        if dragStartPan != nil { onPanEnded?() }
+                        dragStartPan = nil
+                    }
             )
             .simultaneousGesture(
                 MagnifyGesture()

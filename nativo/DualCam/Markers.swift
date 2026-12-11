@@ -36,11 +36,42 @@ enum MarkerStore {
     static func markers(forFilename name: String) -> [Double] {
         load()[key(forFilename: name)] ?? []
     }
+
+    // MARK: Cor de cada arquivo (amarelo = moldura, azul = faixa)
+
+    private static let bandKey = "flowtake.bandVertical"
+
+    /// Guarda qual arquivo do take veio da faixa azul (deitado, a faixa é o 9:16).
+    static func saveBand(key: String, bandIsVertical: Bool) {
+        var dict = UserDefaults.standard.dictionary(forKey: bandKey) as? [String: Bool] ?? [:]
+        dict[key] = bandIsVertical
+        UserDefaults.standard.set(dict, forKey: bandKey)
+    }
+
+    /// "FlowTake_20261210_191200_…" → "FlowTake_20261210_191200" (vale também para os cortes).
+    private static func takeKey(_ name: String) -> String {
+        let parts = name.split(separator: "_")
+        guard parts.count >= 3, parts[0] == "FlowTake" else { return key(forFilename: name) }
+        return parts[0...2].joined(separator: "_")
+    }
+
+    /// O arquivo veio da faixa azul? Sem registro (takes antigos): em pé, a faixa é o 16:9.
+    static func isBand(filename name: String) -> Bool {
+        let vertical = name.contains("vertical") || name.contains("9x16")
+        let dict = UserDefaults.standard.dictionary(forKey: bandKey) as? [String: Bool] ?? [:]
+        if let bandVertical = dict[takeKey(name)] { return vertical == bandVertical }
+        return !vertical
+    }
+
+    static func color(forFilename name: String) -> Color {
+        isBand(filename: name) ? .dcCyan : .dcAmber
+    }
 }
 
 /// Fileira de marcas embaixo do vídeo: toque para pular para o momento.
 struct MarkerChips: View {
     let markers: [Double]
+    var tint: Color = .dcAmber
     let onSelect: (Double) -> Void
 
     var body: some View {
@@ -48,7 +79,7 @@ struct MarkerChips: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     Image(systemName: "bookmark.fill")
-                        .foregroundStyle(Color.dcAmber)
+                        .foregroundStyle(tint)
                         .accessibilityHidden(true)
                     ForEach(Array(markers.enumerated()), id: \.offset) { _, t in
                         Button { onSelect(t) } label: {
@@ -57,7 +88,7 @@ struct MarkerChips: View {
                                 .foregroundStyle(.black)
                                 .padding(.horizontal, 12)
                                 .frame(height: 32)
-                                .background(Capsule().fill(Color.dcAmber))
+                                .background(Capsule().fill(tint))
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Ir para a marca em \(Self.text(t))")

@@ -105,6 +105,9 @@ final class CameraEngine: NSObject, ObservableObject {
     let mini = MiniFeed()
     /// Hora de pedir avaliação (a tela chama o requestReview do SwiftUI).
     @Published var wantsReview = false
+    /// Permissões negadas (a tela mostra o aviso certo e o atalho para os Ajustes).
+    @Published private(set) var cameraDenied = false
+    @Published private(set) var micDenied = false
     @Published var lastThumbnail: UIImage?
     @Published var review: ReviewData?
     @Published var droppedFrames = 0
@@ -156,13 +159,14 @@ final class CameraEngine: NSObject, ObservableObject {
     private var videoInput: AVCaptureDeviceInput?
     private var audioInput: AVCaptureDeviceInput?
     private var device: AVCaptureDevice?           // só no sessionQueue
-    private var inputCache: [String: AVCaptureDeviceInput] = [:]   // entradas já abertas (troca mais rápida)
     private var loggedFormats = Set<String>()
     private var switchStart: CFAbsoluteTime = 0    // medição da troca de câmera
     private func switchElapsed() -> Int { Int((CFAbsoluteTimeGetCurrent() - switchStart) * 1000) }
     private var config = CaptureSettings()         // cópia do sessionQueue
     private var uiSettings = CaptureSettings()     // cópia da main
     private var isStarted = false
+    /// A câmera já foi ligada (permissões resolvidas).
+    var isRunning: Bool { isStarted }
     private var zoomBase: CGFloat = 1
     private var currentStopLabel = "1"            // só no sessionQueue
     weak var previewLayer: AVCaptureVideoPreviewLayer?
@@ -257,14 +261,17 @@ final class CameraEngine: NSObject, ObservableObject {
         setMini(settings)
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
         log("FlowTake \(version) • \(UIDevice.current.model) • iOS \(UIDevice.current.systemVersion)")
+        guard !isStarted else { return }
         let videoOK = await AVCaptureDevice.requestAccess(for: .video)
         let audioOK = await AVCaptureDevice.requestAccess(for: .audio)
         log("Permissões: câmera=\(videoOK) microfone=\(audioOK)")
-        guard videoOK else {
-            statusMessage = "Sem permissão de câmera. Libere em Ajustes > FlowTake."
-            return
+        cameraDenied = !videoOK
+        micDenied = !audioOK
+        guard videoOK else { return }
+        if !audioOK {
+            log("Sem permissão de microfone: gravando sem som")
+            flash("Sem microfone: os vídeos saem sem som")
         }
-        if !audioOK { log("Sem permissão de microfone: gravando sem som") }
         observeSystemEvents()
         updateThermal()
         isStarted = true
@@ -385,9 +392,8 @@ final class CameraEngine: NSObject, ObservableObject {
             if let old = videoInput { session.removeInput(old); videoInput = nil }
             let t0 = CFAbsoluteTimeGetCurrent()
             if let camera = findCamera(wantedPosition),
-               let input = inputCache[camera.uniqueID] ?? (try? AVCaptureDeviceInput(device: camera)),
+               let input = try? AVCaptureDeviceInput(device: camera),
                session.canAddInput(input) {
-                inputCache[camera.uniqueID] = input
                 session.addInput(input)
                 videoInput = input
                 device = camera
@@ -692,7 +698,7 @@ final class CameraEngine: NSObject, ObservableObject {
         switchSnapshotMirrored = position == .front
         lock.lock(); switchWork = work; lock.unlock()
         // Sem quadros chegando (ex.: sessão parada): segue mesmo assim.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { self.runPendingSwitchWork() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { self.runPendingSwitchWork() }
         // Segurança: nunca fica preso no desfoque.
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
             if self.switchToken == token { self.endSwitch() }
@@ -709,7 +715,7 @@ final class CameraEngine: NSObject, ObservableObject {
         isSwitching = false
         if switchStart > 0 { log("Troca: imagem nova em \(switchElapsed()) ms"); switchStart = 0 }
         let token = switchToken
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
             if self.switchToken == token && !self.isSwitching { self.switchSnapshot = nil }
         }
     }
@@ -1093,7 +1099,10 @@ final class CameraEngine: NSObject, ObservableObject {
         haptic(.light)
         let settings = uiSettings
         let date = recordStartDate ?? Date()
-        if let key = recordingKey { MarkerStore.save(markers, key: key) }
+        if let key = recordingKey {
+            MarkerStore.save(markers, key: key)
+            MarkerStore.saveBand(key: key, bandIsVertical: recordingOrientation.isLandscape)
+        }
         recordingKey = nil
 
         dataQueue.async {
@@ -1153,7 +1162,11 @@ final class CameraEngine: NSObject, ObservableObject {
             return
         }
         let n = items.count
-        let what = items.first?.isVideo == true ? (n > 1 ? "\(n) vídeos" : "Vídeo") : (n > 1 ? "\(n) fotos" : "Foto")
+        let isVideo = items.first?.isVideo == true
+        let what = isVideo ? (n > 1 ? "\(n) vídeos" : "Vídeo") : (n > 1 ? "\(n) fotos" : "Foto")
+        // Concordância: "Vídeo salvo", "2 vídeos salvos", "Foto salva", "2 fotos salvas".
+        let savedWord = isVideo ? (n > 1 ? "salvos" : "salvo") : (n > 1 ? "salvas" : "salva")
+        let keptWord = isVideo ? (n > 1 ? "guardados" : "guardado") : (n > 1 ? "guardadas" : "guardada")
         let thumb = Thumbnails.make(for: items[0].url, maxSide: 160)
 
         Task {
@@ -1169,20 +1182,30 @@ final class CameraEngine: NSObject, ObservableObject {
             } else {
                 log("Sem acesso ao Fotos: arquivos ficam no app")
             }
-            let message = saved ? "\(what) no álbum FlowTake" : "\(what) guardado(s) no app (Arquivos › FlowTake)"
+            let message = saved ? "\(what) \(savedWord) no álbum FlowTake" : "\(what) \(keptWord) no app (Arquivos › No meu iPhone › FlowTake)"
             let askReview = items.first?.isVideo == true && ReviewPrompt.recordSuccess()
             await MainActor.run {
                 if let thumb { self.lastThumbnail = thumb }
                 if askReview { self.wantsReview = true }
-                if settings.showReview {
+                // Foto tirada gravando: só o aviso rápido (a revisão cobriria a câmera e o
+                // botão de volume deixaria de parar a gravação). Os 3 primeiros takes mostram a revisão.
+                let firstTakes = isVideo && Self.reviewsShown < 3
+                if (settings.showReview || firstTakes) && !self.isRecording {
+                    if firstTakes { Self.reviewsShown += 1 }
                     self.review = ReviewData(items: items, savedToPhotos: saved, message: message)
                     if saved { self.pendingCleanup = items.map(\.url) }
                 } else {
-                    self.flash(saved ? "\(what) salvos ✓" : message)
+                    self.flash(saved ? "\(what) \(savedWord) ✓" : message)
                     if saved { Self.removeFiles(items.map(\.url)) }
                 }
             }
         }
+    }
+
+    /// Quantas revisões já apareceram sozinhas (as 3 primeiras mostram os dois vídeos lado a lado).
+    private static var reviewsShown: Int {
+        get { UserDefaults.standard.integer(forKey: "flowtake.reviewsShown") }
+        set { UserDefaults.standard.set(newValue, forKey: "flowtake.reviewsShown") }
     }
 
     /// Arquivos que a revisão ainda está usando (apagados quando ela fecha).
@@ -1290,7 +1313,7 @@ final class CameraEngine: NSObject, ObservableObject {
         }
         if awaitingFreshFrame {
             framesAfterSwitch += 1
-            if framesAfterSwitch >= 2 {
+            if framesAfterSwitch >= 4 {
                 awaitingFreshFrame = false
                 DispatchQueue.main.async { self.endSwitch() }
             }

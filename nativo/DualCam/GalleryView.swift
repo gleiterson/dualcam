@@ -53,7 +53,7 @@ struct MediaViewer: View {
                     let marks = MarkerStore.markers(forFilename: url.lastPathComponent)
                     VStack(spacing: 8) {
                         VideoPlayer(player: player)
-                        MarkerChips(markers: marks) { t in
+                        MarkerChips(markers: marks, tint: MarkerStore.color(forFilename: url.lastPathComponent)) { t in
                             player?.seek(to: MarkerChips.seekTime(for: t))
                             player?.play()
                         }
@@ -119,6 +119,7 @@ struct AssetViewer: View {
     @State private var showCuts = false
     @AppStorage("flowtake.cutMargin") private var cutMargin = true
     @AppStorage("flowtake.cutAfter") private var cutAfter = false
+    @State private var tint: Color = .dcAmber   // azul se o vídeo veio da faixa
     @State private var chosenJob: ClipMaker.Job?
 
     var body: some View {
@@ -131,7 +132,7 @@ struct AssetViewer: View {
                             VideoPlayer(player: player)
                             HStack(spacing: 0) {
                                 if !marks.isEmpty { cutMenu.padding(.leading, 16) }
-                                MarkerChips(markers: marks) { t in
+                                MarkerChips(markers: marks, tint: tint) { t in
                                     player.seek(to: MarkerChips.seekTime(for: t))
                                     player.play()
                                 }
@@ -171,6 +172,7 @@ struct AssetViewer: View {
         .task {
             if asset.mediaType == .video {
                 if let name = PHAssetResource.assetResources(for: asset).first?.originalFilename {
+                    tint = MarkerStore.color(forFilename: name)
                     marks = MarkerStore.markers(forFilename: name)
                     if !marks.isEmpty { sibling = await Self.findSibling(of: asset, name: name) }
                 }
@@ -221,7 +223,7 @@ struct AssetViewer: View {
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(.black)
                 .frame(width: 40, height: 32)
-                .background(Capsule().fill(Color.white))
+                .background(Capsule().fill(tint))
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Cortar nas marcas")
@@ -290,6 +292,7 @@ struct AssetViewer: View {
                 ToolbarItem(placement: .topBarLeading) { Button("Fechar") { showCuts = false } }
             }
         }
+        .tint(tint)
         .presentationDetents([.medium, .large])
     }
 

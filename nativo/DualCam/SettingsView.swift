@@ -8,6 +8,7 @@ struct SettingsView: View {
     @State private var redeemCode = false
     @Environment(\.dismiss) private var dismiss
     @State private var showLogs = false
+    @State private var showIntro = false
 
     private var layout: CropLayout { CropLayout(bufferSize: engine.bufferSize) }
 
@@ -24,7 +25,7 @@ struct SettingsView: View {
 
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Qualidade")
-                        ChoiceBar(options: QualityChoice.allCases, selection: $store.value.quality) { $0.rawValue }
+                        ChoiceBar(options: QualityChoice.allCases, selection: $store.value.quality) { $0.label }
                         Text(storageNote)
                             .font(.footnote)
                             .foregroundStyle(.secondary)
@@ -99,8 +100,20 @@ struct SettingsView: View {
                     Text("No álbum do app, a tesoura embaixo do vídeo salva clipes a partir das marcas. Com a margem ligada, o corte ganha esse tempo a mais para não pegar uma fala pela metade. O original não muda: os cortes viram vídeos novos no álbum.")
                 }
 
-                Section("Áudio") {
+                Section {
                     Toggle("Microfone", isOn: $store.value.microphone)
+                        .disabled(engine.micDenied)
+                    if engine.micDenied {
+                        Button("Liberar o microfone nos Ajustes do iPhone") {
+                            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                        }
+                    }
+                } header: {
+                    Text("Áudio")
+                } footer: {
+                    if engine.micDenied {
+                        Text("O FlowTake está sem permissão de microfone: os vídeos saem sem som.")
+                    }
                 }
 
                 Section {
@@ -131,6 +144,9 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Button { showIntro = true } label: {
+                        Label("Como funciona", systemImage: "questionmark.circle")
+                    }
                     Link(destination: AppLinks.reportURL()) {
                         Label("Reportar problema", systemImage: "ladybug")
                     }
@@ -163,6 +179,7 @@ struct SettingsView: View {
                 }
             }
             .sheet(isPresented: $showLogs) { LogView() }
+            .fullScreenCover(isPresented: $showIntro) { OnboardingView { showIntro = false } }
             .fullScreenCover(isPresented: $showPaywall) { PaywallView(purchases: purchases) }
             .offerCodeRedemption(isPresented: $redeemCode) { _ in Task { await purchases.refresh() } }
             .alert("FlowTake", isPresented: Binding(get: { purchases.message != nil && !showPaywall },

@@ -8,8 +8,14 @@ struct ContentView: View {
     @StateObject private var motion = MotionLevel()
     @EnvironmentObject private var purchases: Purchases
     @Environment(\.requestReview) private var requestReview
+    @Environment(\.scenePhase) private var scenePhase
+    /// Mudança de acesso (ex.: fim do teste) que chegou durante uma gravação: aplica ao parar.
+    @State private var accessChangedWhileRecording = false
     @State private var showPaywall = false
     @AppStorage("flowtake.paywallSeen") private var paywallSeen = false
+    @AppStorage("flowtake.onboarded") private var onboarded = false
+    @AppStorage("flowtake.bandHints") private var bandHints = 0
+    @State private var showIntro = false
 
     @State private var showSettings = false
     @State private var showGallery = false
@@ -50,6 +56,10 @@ struct ContentView: View {
                     bottomControls
                 }
 
+                if engine.cameraDenied {
+                    CameraPermissionView()
+                }
+
                 if let message = engine.statusMessage {
                     Toast(text: message)
                         .followsDevice(iconOrientation)
@@ -63,11 +73,16 @@ struct ContentView: View {
         .animation(.easeInOut(duration: 0.2), value: engine.statusMessage)
         .animation(.easeInOut(duration: 0.2), value: engine.isRecording)
         .task {
-            await engine.start(settings: store.value)
             motion.start()
-            engine.refreshThumbnail()
-            updateMinutes()
-            if !purchases.loading { checkAccess(firstLook: true) }
+            // Primeira abertura: a introdução vem antes dos pedidos de câmera e microfone.
+            if onboarded { await startCamera() } else { showIntro = true }
+        }
+        .fullScreenCover(isPresented: $showIntro) {
+            OnboardingView {
+                onboarded = true
+                showIntro = false
+                Task { await startCamera() }
+            }
         }
         .onChange(of: store.value) { _, newValue in
             // Com os Ajustes abertos, a câmera só é reconfigurada quando eles fecham:
@@ -91,13 +106,15 @@ struct ContentView: View {
         .onChange(of: engine.isRecording) { _, recording in
             if recording {
                 showPro = false
-                if bandRecorded && settings.mode != .photo {
-                    showHint = true
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 4) { showHint = false }
-                }
+                showHint = false
             } else {
                 bandLocked = false
                 showHint = false
+                if accessChangedWhileRecording {
+                    accessChangedWhileRecording = false
+                    checkAccess(firstLook: false)
+                    if purchases.access == .trialEnded { showPaywall = true }
+                }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { updateMinutes() }
             }
         }
@@ -109,11 +126,27 @@ struct ContentView: View {
         }
         // Primeira vez (ou teste acabou): mostra a tela de acesso uma vez.
         .onChange(of: purchases.loading) { _, loading in
-            if !loading { checkAccess(firstLook: true) }
+            if !loading && engine.isRunning { checkAccess(firstLook: true) }
         }
         .onChange(of: purchases.access) { old, new in
+            // Nunca mexe no modo nem abre o paywall no meio de um take.
+            if engine.isRecording {
+                accessChangedWhileRecording = true
+                return
+            }
             checkAccess(firstLook: false)
             if case .trial = old, new == .trialEnded { showPaywall = true }
+            // Começou o teste: já deixa no Dual, que é o que o app tem de melhor.
+            if old == .notStarted, case .trial = new {
+                store.value.mode = .dual
+                engine.flash("Dual liberado: cada take gera 9:16 + 16:9")
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            // Voltou dos Ajustes do iPhone com a câmera liberada: liga sem precisar reabrir o app.
+            if phase == .active, engine.cameraDenied {
+                Task { await engine.start(settings: store.value) }
+            }
         }
         .sheet(isPresented: $showGallery) {
             GalleryView { engine.refreshThumbnail() }
@@ -130,16 +163,38 @@ struct ContentView: View {
     /// Sem teste/compra só o 9:16 grava. Na primeira abertura mostra a tela de acesso.
     private func checkAccess(firstLook: Bool) {
         if !purchases.allows(settings.mode) { store.value.mode = .vertical }
-        if firstLook, !paywallSeen, !purchases.hasEverything, !Purchases.isSideload {
+        // A tela de acesso só aparece depois da introdução e com a câmera já ligada.
+        if firstLook, onboarded, !engine.cameraDenied, !paywallSeen, !purchases.hasEverything, !Purchases.isSideload {
             paywallSeen = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { showPaywall = true }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                guard !engine.isRecording else { return }
+                showPaywall = true
+            }
         }
+    }
+
+    /// Liga a câmera; depois mostra a dica da faixa (3 primeiras vezes) e confere o acesso.
+    private func startCamera() async {
+        await engine.start(settings: store.value)
+        engine.refreshThumbnail()
+        updateMinutes()
+        guard !engine.cameraDenied else { return }
+        if bandHints < 3 && bandRecorded && settings.mode != .photo {
+            bandHints += 1
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                guard !engine.isRecording else { return }
+                showHint = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 5) { showHint = false }
+            }
+        }
+        if !purchases.loading { checkAccess(firstLook: true) }
     }
 
     // MARK: Ações
 
     private func mainAction() {
-        guard !engine.isBusy, !showSettings, !showGallery, engine.review == nil else { return }
+        guard !engine.isBusy, !showSettings, !showGallery, !showPaywall, !engine.cameraDenied,
+              engine.review == nil else { return }
         if engine.isRecording {
             engine.stopRecording()
         } else if settings.mode == .photo {
@@ -220,12 +275,13 @@ struct ContentView: View {
                 }
                 Spacer()
                 if showHint {
-                    Text(cropOrientation.isLandscape ? "Arraste a faixa azul para reenquadrar o 9:16"
-                                                     : "Arraste a faixa azul para reenquadrar o 16:9")
+                    Text(cropOrientation.isLandscape ? "Arraste a faixa azul para escolher o 9:16"
+                                                     : "Arraste a faixa azul para escolher o 16:9")
                         .font(.footnote.weight(.semibold))
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
                         .glass()
+                        .followsDevice(iconOrientation)
                         .padding(.bottom, 230)
                         .transition(.opacity)
                 }
@@ -275,6 +331,12 @@ struct ContentView: View {
             Spacer()
             VStack(spacing: 4) {
                 formatPill
+                if engine.micDenied {
+                    Label("Sem microfone", systemImage: "mic.slash.fill")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(Color.dcFocus)
+                        .shadow(radius: 2)
+                }
                 if let minutesLeft {
                     Text(minutesLeft > 600 ? "+10 h livres" : "≈ \(minutesLeft) min livres")
                         .font(.system(size: 10, weight: .semibold))
@@ -481,5 +543,36 @@ struct ContentView: View {
             .disabled(!bandRecorded)
         }
         .padding(.horizontal, 30)
+    }
+}
+
+/// Sem acesso à câmera: explica e leva direto aos Ajustes do iPhone.
+struct CameraPermissionView: View {
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            VStack(spacing: 18) {
+                Image(systemName: "camera.fill")
+                    .font(.system(size: 44))
+                    .foregroundStyle(Color.dcAmber)
+                    .accessibilityHidden(true)
+                Text("O FlowTake precisa da câmera")
+                    .font(.title2.bold())
+                    .multilineTextAlignment(.center)
+                Text("Para gravar o 9:16 e o 16:9 ao mesmo tempo, libere o acesso à câmera (e ao microfone, para ter som) nos Ajustes do iPhone.")
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                Button {
+                    if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                } label: {
+                    Text("Abrir Ajustes").font(.headline).frame(maxWidth: .infinity).frame(height: 50)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Color.dcAmber)
+                .foregroundStyle(.black)
+            }
+            .padding(.horizontal, 32)
+        }
     }
 }
