@@ -43,8 +43,8 @@ final class AutoFramer {
             var found: Target?
             if let face = Self.best(faces.results?.map(\.boundingBox) ?? [], near: previous) {
                 let top = 1 - face.maxY, bottom = 1 - face.minY
-                let headTop = top - face.height * 0.45
-                found = Target(center: (headTop + bottom) / 2, headTop: headTop)
+                // Centro do próprio rosto (entre olhos e boca); testa só para garantir o respiro.
+                found = Target(center: (top + bottom) / 2, headTop: top - face.height * 0.3)
             } else if let body = Self.best(bodies.results?.map(\.boundingBox) ?? [], near: previous) {
                 let headTop = 1 - body.maxY
                 found = Target(center: headTop + body.height * 0.15, headTop: headTop)

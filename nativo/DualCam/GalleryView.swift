@@ -117,6 +117,7 @@ struct AssetViewer: View {
     @State private var working = false
     @State private var resultText: String?
     @State private var showCuts = false
+    @AppStorage("flowtake.cutMargin") private var cutMargin = true
     @State private var chosenJob: ClipMaker.Job?
 
     var body: some View {
@@ -231,13 +232,23 @@ struct AssetViewer: View {
         NavigationStack {
             List {
                 Section {
+                    Toggle(isOn: $cutMargin) {
+                        Label("Margem de \(SettingsStore.saved().clipSeconds) s", systemImage: "arrow.left.and.right.square")
+                    }
+                } footer: {
+                    Text(cutMargin
+                         ? "Ligada: o clipe da marca e o trecho entre marcas ganham \(SettingsStore.saved().clipSeconds) s antes e depois. O tempo muda em Ajustes › Clipe do marcador."
+                         : "Desligada: o trecho entre marcas sai exatamente de uma marca até a outra. O clipe de uma marca só precisa da margem, por isso fica desativado.")
+                }
+                Section {
                     ForEach(Array(marks.enumerated()), id: \.offset) { i, t in
                         cutRow("Marca \(i + 1)", detail: MarkerChips.text(t), icon: "bookmark.fill") { chosenJob = .clip(t) }
+                            .disabled(!cutMargin)
                     }
                 } header: {
                     Text("Clipe em volta da marca")
                 } footer: {
-                    Text("\(SettingsStore.saved().clipSeconds) s antes e depois. Dá para mudar em Ajustes › Clipe do marcador.")
+                    Text(cutMargin ? "\(SettingsStore.saved().clipSeconds) s antes e depois da marca." : "Ligue a margem acima para salvar o clipe de uma marca.")
                 }
                 if marks.count >= 2 {
                     Section("Trecho entre marcas") {
@@ -285,7 +296,10 @@ struct AssetViewer: View {
         guard !working else { return }
         working = true
         player?.pause()
-        let seconds = Double(SettingsStore.saved().clipSeconds)
+        // Clipe de uma marca sempre usa a margem; o trecho entre marcas só se ela estiver ligada.
+        let margin = Double(SettingsStore.saved().clipSeconds)
+        let seconds: Double
+        if case .between = job { seconds = cutMargin ? margin : 0 } else { seconds = margin }
         var sources = [asset]
         if both, let sibling { sources.append(sibling) }
         Task {

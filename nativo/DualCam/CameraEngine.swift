@@ -1379,8 +1379,9 @@ final class CameraEngine: NSObject, ObservableObject {
         } else {
             // Em pé (faixa 16:9): cabeça um pouco acima do meio e sempre com um respiro
             // acima do cabelo (nada de cortar a testa quando o rosto está perto).
-            let centered = layout.pan(placing: t.center, at: 0.45)
-            let headroom = layout.pan(placing: t.headTop, at: 0.08)
+            // Calibrado no teste: 0,42 cortava a testa; cabeça inteira a 0,45 cortava a boca.
+            let centered = layout.pan(placing: t.center, at: 0.48)
+            let headroom = layout.pan(placing: t.headTop, at: 0.03)
             goal = min(centered, headroom)
         }
         let diff = goal - current

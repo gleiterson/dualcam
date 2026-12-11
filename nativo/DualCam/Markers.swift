@@ -142,7 +142,8 @@ enum ClipMaker {
             let start = max(0, t - seconds), end = min(duration, t + seconds)
             return end - start >= 0.5 ? [start...end] : []
         case .between(let a, let b):
-            let start = max(0, min(a, b)), end = min(duration, max(a, b))
+            // `seconds` = margem opcional em cada ponta (0 = exatamente entre as marcas).
+            let start = max(0, min(a, b) - seconds), end = min(duration, max(a, b) + seconds)
             return end - start >= 0.5 ? [start...end] : []
         case .split:
             let cuts = markers.filter { $0 > 0.5 && $0 < duration - 0.5 }.sorted()
