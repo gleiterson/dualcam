@@ -29,5 +29,5 @@ e **falha o build** se o erro voltar.
 - **Botão de gravar:** sempre no centro exato da tela, gravando ou não (como na Câmera do iPhone).
 - **Botões físicos (regra do iOS, igual à Câmera do iPhone):** volume −, botão de Ação e Controle da Câmera gravam/param (o iOS entrega os três como o mesmo botão "principal"); volume + também inicia, mas gravando marca o momento. No modo Foto, todos tiram foto. Não inverter: o app não consegue separar o volume − do Controle da Câmera.
 - **Cadeado da faixa:** fica no canto direito da barra durante a gravação. Avaliado colocar na faixa (P6) e descartado: atrapalharia o toque de foco e o arrasto e poluiria o visor.
-- **AE/AF (como na Câmera do iPhone):** segurar o dedo parado na imagem ~0,6 s foca, mede e trava naquele ponto (vibra e mostra "BLOQUEIO AE/AF" em amarelo); um toque na imagem destrava; o atalho AE/AF da direita liga/desliga a trava.
+- **AE/AF (como na Câmera do iPhone):** segurar o dedo parado na imagem ~0,6 s foca, mede e trava naquele ponto (vibra, mostra "BLOQUEIO AE/AF" em amarelo e deixa o quadrado mais apagado no ponto travado enquanto durar); um toque na imagem destrava; o atalho AE/AF da direita liga/desliga a trava.
 - **Revisão:** não abre durante uma gravação; aparece sozinha nos 3 primeiros takes.

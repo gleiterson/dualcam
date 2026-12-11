@@ -36,6 +36,8 @@ struct ViewfinderOverlay: View {
     @State private var holdTask: Task<Void, Never>?
     @State private var holdStart: CGPoint?
     @State private var holdFiredAt: Date = .distantPast
+    /// Onde o AE/AF foi travado (0...1), para deixar o quadrado marcado enquanto durar.
+    @State private var lockPoint: CGPoint?
 
     private var landscape: Bool { orientation.isLandscape }
     /// O quadro inteiro entra na gravação?
@@ -106,6 +108,14 @@ struct ViewfinderOverlay: View {
                         .position(p)
                         .allowsHitTesting(false)
                         .transition(.opacity)
+                } else if aeafLocked, let lp = lockPoint {
+                    // Como no iPhone: o quadrado fica mais apagado no ponto travado.
+                    RoundedRectangle(cornerRadius: 4)
+                        .stroke(Color.dcFocus.opacity(0.5), lineWidth: 1.5)
+                        .frame(width: 72, height: 72)
+                        .position(x: lp.x * size.width, y: lp.y * size.height)
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
                 }
             }
             .frame(width: size.width, height: size.height)
@@ -120,6 +130,9 @@ struct ViewfinderOverlay: View {
                         .allowsHitTesting(false)
                         .accessibilityLabel("Exposição e foco travados")
                 }
+            }
+            .onChange(of: aeafLocked) { _, locked in
+                if !locked { withAnimation { lockPoint = nil } }
             }
             .contentShape(Rectangle())
             .gesture(
@@ -157,6 +170,7 @@ struct ViewfinderOverlay: View {
                                       size.width > 0, size.height > 0 else { return }
                                 holdFiredAt = Date()
                                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                lockPoint = CGPoint(x: point.x / size.width, y: point.y / size.height)
                                 showFocus(at: point, locked: true)
                                 onLockFocus?(CGPoint(x: point.x / size.width, y: point.y / size.height))
                             }
