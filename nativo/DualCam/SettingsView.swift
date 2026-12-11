@@ -92,11 +92,11 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    ChoiceBar(options: [3, 5], selection: $store.value.clipSeconds) { "\($0) s antes e depois" }
+                    ChoiceBar(options: [3, 5], selection: $store.value.clipSeconds) { "\($0) s" }
                 } header: {
-                    Text("Clipe do marcador")
+                    Text("Margem dos cortes")
                 } footer: {
-                    Text("No álbum do app, a tesoura embaixo do vídeo salva um clipe em volta de uma marca ou divide o vídeo nas marcas. O original não muda: os cortes viram vídeos novos no álbum.")
+                    Text("No álbum do app, a tesoura embaixo do vídeo salva clipes a partir das marcas. Com a margem ligada, o corte ganha esse tempo a mais para não pegar uma fala pela metade. O original não muda: os cortes viram vídeos novos no álbum.")
                 }
 
                 Section("Áudio") {

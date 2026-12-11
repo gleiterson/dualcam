@@ -130,7 +130,7 @@ enum SocialGuide: String, CaseIterable, Identifiable, Codable {
 /// Corta vídeos sem recodificar (rápido e sem perder qualidade). O original não é alterado.
 enum ClipMaker {
     enum Job: Equatable {
-        case clip(Double)     // trecho em volta de uma marca
+        case clip(Double, after: Bool)  // clipe de uma marca: da anterior até ela (antes) ou dela até a próxima (depois)
         case split            // uma parte para cada trecho entre as marcas
         case between(Double, Double)  // só o trecho de uma marca até outra
     }
@@ -138,8 +138,21 @@ enum ClipMaker {
     /// Trechos (em segundos) que um pedido gera.
     static func ranges(for job: Job, markers: [Double], duration: Double, seconds: Double) -> [ClosedRange<Double>] {
         switch job {
-        case .clip(let t):
-            let start = max(0, t - seconds), end = min(duration, t + seconds)
+        case .clip(let t, let after):
+            // A margem (`seconds`, 0 = desligada) entra no lado oposto ao da escolha,
+            // para não cortar uma fala no meio da marca.
+            let sorted = markers.sorted()
+            var start: Double, end: Double
+            if after {
+                start = max(0, t - seconds)
+                end = sorted.first(where: { $0 > t + 0.01 }) ?? duration
+            } else {
+                start = sorted.last(where: { $0 < t - 0.01 }) ?? 0
+                end = min(duration, t + seconds)
+            }
+            // Trava: nenhum clipe com menos de 1 s.
+            if end - start < 1 { end = min(duration, start + 1) }
+            if end - start < 1 { start = max(0, end - 1) }
             return end - start >= 0.5 ? [start...end] : []
         case .between(let a, let b):
             // `seconds` = margem opcional em cada ponta (0 = exatamente entre as marcas).
@@ -154,7 +167,7 @@ enum ClipMaker {
 
     static func name(base: String, job: Job, index: Int, ext: String) -> String {
         switch job {
-        case .clip(let t):
+        case .clip(let t, _):
             let s = Int(t.rounded(.down))
             return "\(base)_clipe_\(s / 60)m\(String(format: "%02d", s % 60))s.\(ext)"
         case .split:

@@ -119,7 +119,7 @@ struct CaptureSettings: Codable, Equatable {
     var formatLabels = true
     var socialGuide: SocialGuide = .off
     /// Clipe do marcador: segundos antes e depois da marca (3 ou 5).
-    var clipSeconds = 5
+    var clipSeconds = 3
     var autoFrame = false
     var microphone = true
     var grid = true

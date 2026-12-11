@@ -118,6 +118,7 @@ struct AssetViewer: View {
     @State private var resultText: String?
     @State private var showCuts = false
     @AppStorage("flowtake.cutMargin") private var cutMargin = true
+    @AppStorage("flowtake.cutAfter") private var cutAfter = false
     @State private var chosenJob: ClipMaker.Job?
 
     var body: some View {
@@ -229,32 +230,48 @@ struct AssetViewer: View {
 
     /// Lista de cortes (rola, cabe qualquer quantidade de marcas).
     private var cutSheet: some View {
-        NavigationStack {
+        let secs = SettingsStore.saved().clipSeconds
+        let margin = cutMargin ? Double(secs) : 0
+        let duration = asset.duration
+        func range(_ job: ClipMaker.Job) -> String {
+            guard let r = ClipMaker.ranges(for: job, markers: marks, duration: duration, seconds: margin).first else { return "" }
+            return "\(MarkerChips.text(r.lowerBound)) → \(MarkerChips.text(r.upperBound))"
+        }
+        return NavigationStack {
             List {
                 Section {
                     Toggle(isOn: $cutMargin) {
-                        Label("Margem de \(SettingsStore.saved().clipSeconds) s", systemImage: "arrow.left.and.right.square")
+                        Label("Margem de \(secs) s", systemImage: "arrow.left.and.right.square")
                     }
                 } footer: {
                     Text(cutMargin
-                         ? "Ligada: o clipe da marca e o trecho entre marcas ganham \(SettingsStore.saved().clipSeconds) s antes e depois. O tempo muda em Ajustes › Clipe do marcador."
-                         : "Desligada: o trecho entre marcas sai exatamente de uma marca até a outra. O clipe de uma marca só precisa da margem, por isso fica desativado.")
+                         ? (cutAfter ? "Ligada: o clipe começa \(secs) s antes da marca." : "Ligada: o clipe vai \(secs) s além da marca.")
+                           + " Nos trechos entre marcas, \(secs) s nas duas pontas."
+                         : "Desligada: os cortes saem exatamente nas marcas.")
                 }
                 Section {
-                    ForEach(Array(marks.enumerated()), id: \.offset) { i, t in
-                        cutRow("Marca \(i + 1)", detail: MarkerChips.text(t), icon: "bookmark.fill") { chosenJob = .clip(t) }
-                            .disabled(!cutMargin)
+                    Picker("Clipe de uma marca pega", selection: $cutAfter) {
+                        Text("Antes da marca").tag(false)
+                        Text("Depois da marca").tag(true)
                     }
+                    .pickerStyle(.segmented)
                 } header: {
-                    Text("Clipe em volta da marca")
+                    Text("Clipe de uma marca pega")
                 } footer: {
-                    Text(cutMargin ? "\(SettingsStore.saved().clipSeconds) s antes e depois da marca." : "Ligue a margem acima para salvar o clipe de uma marca.")
+                    Text(cutAfter ? "Da marca até a próxima, ou até o fim." : "Da marca anterior, ou do início, até a marca.")
+                }
+                Section("Clipe de uma marca") {
+                    ForEach(Array(marks.enumerated()), id: \.offset) { i, t in
+                        cutRow("Marca \(i + 1) · \(MarkerChips.text(t))", detail: range(.clip(t, after: cutAfter)), icon: "bookmark.fill") {
+                            chosenJob = .clip(t, after: cutAfter)
+                        }
+                    }
                 }
                 if marks.count >= 2 {
                     Section("Trecho entre marcas") {
                         ForEach(0..<(marks.count - 1), id: \.self) { i in
                             cutRow("Marca \(i + 1) → \(i + 2)",
-                                   detail: "\(MarkerChips.text(marks[i]))–\(MarkerChips.text(marks[i + 1]))",
+                                   detail: range(.between(marks[i], marks[i + 1])),
                                    icon: "arrow.left.and.right") { chosenJob = .between(marks[i], marks[i + 1]) }
                         }
                     }
@@ -263,6 +280,8 @@ struct AssetViewer: View {
                     cutRow("Dividir o vídeo nas marcas", detail: "\(marks.count + 1) partes", icon: "square.split.2x1") {
                         chosenJob = .split
                     }
+                } footer: {
+                    Text("Corta exatamente nas marcas, sem margem de \(secs) s.")
                 }
             }
             .navigationTitle("Cortar")
@@ -296,10 +315,8 @@ struct AssetViewer: View {
         guard !working else { return }
         working = true
         player?.pause()
-        // Clipe de uma marca sempre usa a margem; o trecho entre marcas só se ela estiver ligada.
-        let margin = Double(SettingsStore.saved().clipSeconds)
-        let seconds: Double
-        if case .between = job { seconds = cutMargin ? margin : 0 } else { seconds = margin }
+        // Margem só quando ligada; dividir nas marcas nunca usa margem.
+        let seconds = cutMargin ? Double(SettingsStore.saved().clipSeconds) : 0
         var sources = [asset]
         if both, let sibling { sources.append(sibling) }
         Task {

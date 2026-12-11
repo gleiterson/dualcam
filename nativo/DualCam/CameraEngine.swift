@@ -156,6 +156,10 @@ final class CameraEngine: NSObject, ObservableObject {
     private var videoInput: AVCaptureDeviceInput?
     private var audioInput: AVCaptureDeviceInput?
     private var device: AVCaptureDevice?           // só no sessionQueue
+    private var inputCache: [String: AVCaptureDeviceInput] = [:]   // entradas já abertas (troca mais rápida)
+    private var loggedFormats = Set<String>()
+    private var switchStart: CFAbsoluteTime = 0    // medição da troca de câmera
+    private func switchElapsed() -> Int { Int((CFAbsoluteTimeGetCurrent() - switchStart) * 1000) }
     private var config = CaptureSettings()         // cópia do sessionQueue
     private var uiSettings = CaptureSettings()     // cópia da main
     private var isStarted = false
@@ -379,14 +383,17 @@ final class CameraEngine: NSObject, ObservableObject {
         if device == nil || device?.position != wantedPosition {
             device = nil
             if let old = videoInput { session.removeInput(old); videoInput = nil }
+            let t0 = CFAbsoluteTimeGetCurrent()
             if let camera = findCamera(wantedPosition),
-               let input = try? AVCaptureDeviceInput(device: camera),
+               let input = inputCache[camera.uniqueID] ?? (try? AVCaptureDeviceInput(device: camera)),
                session.canAddInput(input) {
+                inputCache[camera.uniqueID] = input
                 session.addInput(input)
                 videoInput = input
                 device = camera
                 log("Câmera: \(camera.localizedName) (\(wantedPosition == .back ? "traseira" : "frontal"))")
-                logFormats(of: camera)
+                if loggedFormats.insert(camera.uniqueID).inserted { logFormats(of: camera) }
+                log("Troca: câmera aberta em \(Int((CFAbsoluteTimeGetCurrent() - t0) * 1000)) ms")
             } else {
                 log("ERRO: não consegui abrir a câmera \(wantedPosition == .back ? "traseira" : "frontal")")
             }
@@ -413,6 +420,7 @@ final class CameraEngine: NSObject, ObservableObject {
             if let problem = ObjCCatch.run(step) { log("Aviso (\(name)): \(problem)") }
         }
         session.commitConfiguration()
+        if switchStart > 0 { log("Troca: sessão pronta em \(switchElapsed()) ms") }
         if let problem = ObjCCatch.run(self.refreshCaps) { log("Aviso (controles): \(problem)") }
         dataQueue.async {
             self.awaitingFreshFrame = true
@@ -680,10 +688,11 @@ final class CameraEngine: NSObject, ObservableObject {
         switchToken += 1
         let token = switchToken
         isSwitching = true
+        switchStart = CFAbsoluteTimeGetCurrent()
         switchSnapshotMirrored = position == .front
         lock.lock(); switchWork = work; lock.unlock()
         // Sem quadros chegando (ex.: sessão parada): segue mesmo assim.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { self.runPendingSwitchWork() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { self.runPendingSwitchWork() }
         // Segurança: nunca fica preso no desfoque.
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
             if self.switchToken == token { self.endSwitch() }
@@ -698,8 +707,9 @@ final class CameraEngine: NSObject, ObservableObject {
     private func endSwitch() {
         guard isSwitching else { return }
         isSwitching = false
+        if switchStart > 0 { log("Troca: imagem nova em \(switchElapsed()) ms"); switchStart = 0 }
         let token = switchToken
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
             if self.switchToken == token && !self.isSwitching { self.switchSnapshot = nil }
         }
     }
@@ -1019,6 +1029,8 @@ final class CameraEngine: NSObject, ObservableObject {
                 folder.appendingPathComponent("FlowTake_\(stamp)_\(vertical ? "vertical_9x16" : "horizontal_16x9").\(s.fileFormat.fileExtension)")
             }
             do {
+                let fr = layout.frameRect(), br = layout.bandRect(pan: 0.5)
+                log("Qualidade: quadro \(Int(layout.bufferSize.width))×\(Int(layout.bufferSize.height)) • moldura real \(Int(fr.width))×\(Int(fr.height)) → \(Int(layout.storedFrameSize(s.resolution).width))×\(Int(layout.storedFrameSize(s.resolution).height)) • faixa real \(Int(br.width))×\(Int(br.height)) → \(Int(layout.storedBandSize(s.resolution).width))×\(Int(layout.storedBandSize(s.resolution).height)) • \(s.codec.rawValue) \(s.bitrate(for: layout.storedFrameSize(s.resolution)) / 1_000_000) Mbps • \(s.quality.rawValue) • \(s.stabilization.rawValue)")
                 if plan.recordFrame {
                     let size = layout.storedFrameSize(s.resolution)
                     self.writerFrame = try TrackWriter(
@@ -1278,7 +1290,7 @@ final class CameraEngine: NSObject, ObservableObject {
         }
         if awaitingFreshFrame {
             framesAfterSwitch += 1
-            if framesAfterSwitch >= 4 {
+            if framesAfterSwitch >= 2 {
                 awaitingFreshFrame = false
                 DispatchQueue.main.async { self.endSwitch() }
             }
