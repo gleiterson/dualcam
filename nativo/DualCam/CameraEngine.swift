@@ -435,7 +435,18 @@ final class CameraEngine: NSObject, ObservableObject {
             if let problem = ObjCCatch.run(step) { log("Aviso (\(name)): \(problem)") }
         }
         session.commitConfiguration()
-        if switchStart > 0 { log("Troca: sessão pronta em \(switchElapsed()) ms") }
+        if switchStart > 0 {
+            log("Troca: sessão pronta em \(switchElapsed()) ms")
+            // O visor (camada de prévia) mostra a câmera nova logo depois daqui, mas os quadros
+            // da gravação chegam ~2 s atrasados com a estabilização Cinemática/Cinemática+.
+            // Esperar esses quadros deixava o desfoque na tela por 2,5 s; libera pelo tempo.
+            DispatchQueue.main.async {
+                let token = self.switchToken
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                    if self.switchToken == token { self.endSwitch() }
+                }
+            }
+        }
         if let problem = ObjCCatch.run(self.refreshCaps) { log("Aviso (controles): \(problem)") }
         dataQueue.async {
             self.awaitingFreshFrame = true
