@@ -15,6 +15,7 @@ e **falha o build** se o erro voltar.
 | E4 | Build compilou o código antigo | O build foi disparado logo depois do push | Esperar alguns segundos depois do push antes de disparar o build e conferir o SHA da execução | Não (processo) |
 | E6 | Gravando, os botões de foto e marca empurravam o botão de gravar para fora do centro | Barra de baixo com `Spacer`s: um lado mais largo desloca o centro | As barras de baixo usam três colunas iguais (`frame(maxWidth: .infinity)` nos lados); o botão de gravar fica sempre no centro exato | Não |
 | E7 | Vídeos originais com ~2 s mudos no começo (os cortes não) | A estabilização entrega o vídeo com atraso; o arquivo começa no instante do 1º quadro, mas o áudio desse intervalo já tinha sido descartado | Guardar os últimos 4 s de áudio (cópia própria) e gravar no arquivo todo áudio desde o 1º quadro. Conferir no log: "Áudio recuperado do atraso do vídeo" | Não |
+| E8 | AE/AF não ficava travado | Um toque de foco agenda "voltar ao contínuo" em 1,2 s, que desfazia a trava feita logo depois; e o toque longo no atalho não chegava (gestos do botão) | O retorno ao contínuo só roda se nada travou e se não houve outro toque (`lockedOnSession`/`sessionFocusGen`); a trava principal é o toque longo na imagem, como no iPhone | Não |
 | E5 | Compilação: "multiple global actor attributes" | `@MainActor` repetido numa função já dentro de contexto `@MainActor` | Conferir os atributos ao inserir funções no CameraEngine | O próprio build |
 
 ## Comportamentos aprovados (não mudar sem combinar)
@@ -28,4 +29,5 @@ e **falha o build** se o erro voltar.
 - **Botão de gravar:** sempre no centro exato da tela, gravando ou não (como na Câmera do iPhone).
 - **Botões físicos (regra do iOS, igual à Câmera do iPhone):** volume −, botão de Ação e Controle da Câmera gravam/param (o iOS entrega os três como o mesmo botão "principal"); volume + também inicia, mas gravando marca o momento. No modo Foto, todos tiram foto. Não inverter: o app não consegue separar o volume − do Controle da Câmera.
 - **Cadeado da faixa:** fica no canto direito da barra durante a gravação. Avaliado colocar na faixa (P6) e descartado: atrapalharia o toque de foco e o arrasto e poluiria o visor.
+- **AE/AF (como na Câmera do iPhone):** segurar o dedo parado na imagem ~0,6 s foca, mede e trava naquele ponto (vibra e mostra "BLOQUEIO AE/AF" em amarelo); um toque na imagem destrava; o atalho AE/AF da direita liga/desliga a trava.
 - **Revisão:** não abre durante uma gravação; aparece sozinha nos 3 primeiros takes.

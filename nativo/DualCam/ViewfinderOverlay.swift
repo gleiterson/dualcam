@@ -25,11 +25,17 @@ struct ViewfinderOverlay: View {
     /// Pinça: escala desde o início do gesto; `true` quando termina.
     var onPinch: ((CGFloat, Bool) -> Void)? = nil
     var onPanEnded: (() -> Void)?
+    /// Toque longo parado num ponto: trava AE/AF ali (como na Câmera do iPhone).
+    var onLockFocus: ((CGPoint) -> Void)? = nil
+    var aeafLocked = false
 
     @State private var dragStartPan: CGFloat?
     @State private var focusPoint: CGPoint?
     @State private var focusToken = 0
     @State private var pinching = false
+    @State private var holdTask: Task<Void, Never>?
+    @State private var holdStart: CGPoint?
+    @State private var holdFiredAt: Date = .distantPast
 
     private var landscape: Bool { orientation.isLandscape }
     /// O quadro inteiro entra na gravação?
@@ -103,6 +109,18 @@ struct ViewfinderOverlay: View {
                 }
             }
             .frame(width: size.width, height: size.height)
+            .overlay(alignment: .top) {
+                if aeafLocked {
+                    Text("BLOQUEIO AE/AF")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(Capsule().fill(Color.dcFocus))
+                        .padding(.top, 64)
+                        .allowsHitTesting(false)
+                        .accessibilityLabel("Exposição e foco travados")
+                }
+            }
             .contentShape(Rectangle())
             .gesture(
                 // A faixa anda junto com o dedo (não pula para onde ele encostou);
@@ -126,9 +144,38 @@ struct ViewfinderOverlay: View {
                     .onEnded { value in onPinch?(value.magnification, true); pinching = false }
             )
             .simultaneousGesture(
+                // Toque longo: o dedo parado ~0,6 s no mesmo ponto trava AE/AF ali.
+                // Se o dedo andar (arrasto da faixa) ou houver pinça, não trava.
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        if holdStart == nil {
+                            holdStart = value.startLocation
+                            let point = value.startLocation
+                            holdTask = Task { @MainActor in
+                                try? await Task.sleep(for: .milliseconds(600))
+                                guard !Task.isCancelled, holdStart != nil, !pinching,
+                                      size.width > 0, size.height > 0 else { return }
+                                holdFiredAt = Date()
+                                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                showFocus(at: point, locked: true)
+                                onLockFocus?(CGPoint(x: point.x / size.width, y: point.y / size.height))
+                            }
+                        } else if hypot(value.translation.width, value.translation.height) > 10 {
+                            holdTask?.cancel()
+                        }
+                    }
+                    .onEnded { _ in
+                        holdTask?.cancel()
+                        holdTask = nil
+                        holdStart = nil
+                    }
+            )
+            .simultaneousGesture(
                 SpatialTapGesture()
                     .onEnded { value in
                         guard size.width > 0, size.height > 0 else { return }
+                        // O soltar de um toque longo não pode virar um toque (destravaria).
+                        guard Date().timeIntervalSince(holdFiredAt) > 1 else { return }
                         let loc = value.location
                         showFocus(at: loc)
                         onFocus(CGPoint(x: loc.x / size.width, y: loc.y / size.height))
@@ -207,11 +254,11 @@ struct ViewfinderOverlay: View {
         .allowsHitTesting(false)
     }
 
-    private func showFocus(at p: CGPoint) {
+    private func showFocus(at p: CGPoint, locked: Bool = false) {
         focusToken += 1
         let token = focusToken
         withAnimation(.easeOut(duration: 0.15)) { focusPoint = p }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + (locked ? 2.0 : 1.2)) {
             if token == focusToken { withAnimation { focusPoint = nil } }
         }
     }

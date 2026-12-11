@@ -299,7 +299,12 @@ struct ContentView: View {
                             engine.pinchZoom(to: (pinchStart ?? 1) * scale)
                             if ended { pinchStart = nil }
                         },
-                        onPanEnded: { store.value.lastPan = Double(engine.pan) }
+                        onPanEnded: { store.value.lastPan = Double(engine.pan) },
+                        onLockFocus: { point in
+                            log("AE/AF: toque longo no visor")
+                            engine.lockFocus(atDisplayPoint: point)
+                        },
+                        aeafLocked: engine.manual.aeafLocked
                     )
                 }
                 .aspectRatio(layout.displayAspect, contentMode: .fit)
@@ -466,16 +471,12 @@ struct ContentView: View {
                 }
             }
             if engine.caps.supportsLock {
-                // Como na Câmera do iPhone: segura para travar; um toque destrava.
+                // Atalho liga/desliga a trava. Como na Câmera do iPhone, também dá para
+                // segurar o dedo na imagem para travar naquele ponto; um toque na imagem destrava.
                 ShortcutTile(title: "AE/AF", value: engine.manual.aeafLocked ? "Travado" : "Auto",
-                             active: engine.manual.aeafLocked,
-                             onLongPress: { log("AE/AF: toque longo"); if !engine.manual.aeafLocked { engine.toggleAEAFLock() } }) {
-                    log("AE/AF: toque")
-                    if engine.manual.aeafLocked {
-                        engine.toggleAEAFLock()
-                    } else {
-                        engine.flash("Toque e segure para travar exposição e foco")
-                    }
+                             active: engine.manual.aeafLocked) {
+                    log("AE/AF: toque no atalho")
+                    engine.toggleAEAFLock()
                 }
             }
             ShortcutTile(title: "PRO", value: settings.manualLens ? "Manual" : "Auto", active: settings.manualLens) {

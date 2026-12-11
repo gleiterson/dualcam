@@ -99,6 +99,10 @@ final class CameraEngine: NSObject, ObservableObject {
     @Published var position: AVCaptureDevice.Position = .back
     @Published var caps = CameraCaps()
     @Published var manual = ManualState()
+    /// AE/AF travado, visto do sessionQueue (impede o "volta ao contínuo" depois de um foco).
+    private var lockedOnSession = false
+    private var focusGeneration = 0          // main
+    private var sessionFocusGen = 0          // sessionQueue
     @Published var zoomLabel = "1"
     @Published var torchOn = false
     @Published var audioLevel: Float = 0
@@ -765,7 +769,11 @@ final class CameraEngine: NSObject, ObservableObject {
         manual.focusAuto = true
         manual.exposureAuto = true
         manual.aeafLocked = false
+        focusGeneration += 1
+        let generation = focusGeneration
         sessionQueue.async {
+            self.lockedOnSession = false
+            self.sessionFocusGen = generation
             self.withDevice { camera in
                 if camera.isFocusPointOfInterestSupported, camera.isFocusModeSupported(.autoFocus) {
                     camera.focusPointOfInterest = devicePoint
@@ -777,8 +785,10 @@ final class CameraEngine: NSObject, ObservableObject {
                 }
             }
         }
-        // Depois de focar no ponto, volta ao contínuo
+        // Depois de focar no ponto, volta ao contínuo — a não ser que, nesse meio tempo,
+        // o AE/AF tenha sido travado ou outro toque tenha focado de novo.
         sessionQueue.asyncAfter(deadline: .now() + 1.2) {
+            guard !self.lockedOnSession, generation == self.sessionFocusGen else { return }
             self.withDevice { camera in
                 if camera.isFocusModeSupported(.continuousAutoFocus) { camera.focusMode = .continuousAutoFocus }
                 if camera.isExposureModeSupported(.continuousAutoExposure) { camera.exposureMode = .continuousAutoExposure }
@@ -882,10 +892,29 @@ final class CameraEngine: NSObject, ObservableObject {
         }
     }
 
+    /// Toque longo no visor, como na Câmera do iPhone: foca e mede naquele ponto e trava.
+    @MainActor
+    func lockFocus(atDisplayPoint p: CGPoint) {
+        focus(atDisplayPoint: p)
+        manual.aeafLocked = true
+        sessionQueue.async { self.lockedOnSession = true }
+        // Dá tempo de o foco e a exposição acertarem no ponto antes de travar.
+        sessionQueue.asyncAfter(deadline: .now() + 0.6) {
+            guard self.lockedOnSession else { return }
+            self.withDevice { camera in
+                if camera.isExposureModeSupported(.locked) { camera.exposureMode = .locked }
+                if camera.isFocusModeSupported(.locked) { camera.focusMode = .locked }
+                log("AE/AF travado no ponto: exposição \(camera.exposureMode == .locked ? "travada" : "livre") • foco \(camera.focusMode == .locked ? "travado" : "livre")")
+            }
+        }
+        flash("Bloqueio AE/AF")
+    }
+
     func toggleAEAFLock() {
         let lockIt = !manual.aeafLocked
         manual.aeafLocked = lockIt
         sessionQueue.async {
+            self.lockedOnSession = lockIt
             self.withDevice { camera in
                 if lockIt {
                     if camera.isExposureModeSupported(.locked) { camera.exposureMode = .locked }
