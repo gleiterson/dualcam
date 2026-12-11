@@ -239,27 +239,47 @@ struct ShortcutTile: View {
     let action: () -> Void
     @Environment(\.tileOrientation) private var orientation
 
+    @State private var pressStart: Date?
+    @State private var longTask: Task<Void, Never>?
     @State private var longFired = false
 
     var body: some View {
-        // Botão normal + toque longo simultâneo: o toque longo não fica preso atrás do toque
-        // (onTapGesture + onLongPressGesture falhava no aparelho). Depois do toque longo,
-        // o toque que vem ao soltar o dedo é ignorado.
-        Button {
-            if longFired { longFired = false; return }
-            action()
-        } label: { label }
-        .buttonStyle(.plain)
-        .simultaneousGesture(
-            LongPressGesture(minimumDuration: 0.5).onEnded { _ in
-                guard let onLongPress else { return }
-                longFired = true
-                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                onLongPress()
-            },
-            including: onLongPress == nil ? .subviews : .all
-        )
-        .accessibilityHint(onLongPress == nil ? "" : "Toque e segure para travar")
+        if let onLongPress {
+            // Toque e toque longo num único gesto (o botão do sistema engolia o toque longo):
+            // encostou → conta 0,5 s; se o dedo continuar, é toque longo; se soltar antes, é toque.
+            label
+                .contentShape(Rectangle())
+                .highPriorityGesture(
+                    DragGesture(minimumDistance: 0, coordinateSpace: .local)
+                        .onChanged { _ in
+                            guard pressStart == nil else { return }
+                            pressStart = Date()
+                            longFired = false
+                            longTask = Task { @MainActor in
+                                try? await Task.sleep(for: .milliseconds(500))
+                                guard !Task.isCancelled, pressStart != nil else { return }
+                                longFired = true
+                                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                onLongPress()
+                            }
+                        }
+                        .onEnded { _ in
+                            longTask?.cancel()
+                            longTask = nil
+                            pressStart = nil
+                            if !longFired { action() }
+                            longFired = false
+                        }
+                )
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityHint("Toque e segure para travar")
+                .accessibilityAction(named: "Travar") { onLongPress() }
+                .accessibilityAction { action() }
+        } else {
+            Button(action: action) { label }
+                .buttonStyle(.plain)
+        }
     }
 
     private var label: some View {

@@ -68,8 +68,8 @@ final class PreviewUIView: UIView {
         engine?.applyPreviewRotation()
     }
 
-    /// Botões físicos (iOS 17.2+), como na Câmera do iPhone. Volume + e o botão Controle da Câmera
-    /// são o "principal"; volume − é o "secundário" (gravando, marca o momento).
+    /// Botões físicos (iOS 17.2+), como na Câmera do iPhone. Regra do iOS: volume −, botão de Ação
+    /// e Controle da Câmera são o "principal" (grava/para); volume + é o "secundário" (gravando, marca).
     /// Controles Bluetooth e a haste dos AirPods chegam pelo mesmo caminho.
     func installCaptureButtons(_ handler: @escaping (Bool) -> Void) {
         if #available(iOS 17.2, *) {

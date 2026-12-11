@@ -890,6 +890,7 @@ final class CameraEngine: NSObject, ObservableObject {
                 if lockIt {
                     if camera.isExposureModeSupported(.locked) { camera.exposureMode = .locked }
                     if camera.isFocusModeSupported(.locked) { camera.focusMode = .locked }
+                    log("AE/AF travado: exposição \(camera.exposureMode == .locked ? "travada" : "livre") • foco \(camera.focusMode == .locked ? "travado" : "livre")")
                 } else {
                     if camera.isExposureModeSupported(.continuousAutoExposure) { camera.exposureMode = .continuousAutoExposure }
                     if camera.isFocusModeSupported(.continuousAutoFocus) { camera.focusMode = .continuousAutoFocus }

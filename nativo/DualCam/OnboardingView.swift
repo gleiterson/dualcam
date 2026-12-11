@@ -12,7 +12,7 @@ struct OnboardingView: View {
         ("frames", "Amarelo e azul",
          "Em pé, a moldura amarela é o 9:16, para Reels, TikTok e Shorts. A faixa azul é o 16:9, para o YouTube. Arraste a faixa azul para escolher o que entra no 16:9."),
         ("bookmark.fill", "Marque e corte depois",
-         "Gravando, toque no botão de marca (ou aperte o volume −) nos momentos bons. No álbum, a tesoura transforma as marcas em clipes prontos para postar."),
+         "Gravando, toque no botão de marca (ou aperte o volume +) nos momentos bons. No álbum, a tesoura transforma as marcas em clipes prontos para postar."),
     ]
 
     var body: some View {

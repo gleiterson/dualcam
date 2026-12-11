@@ -90,7 +90,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Marcas e cortes")
                 } footer: {
-                    Text("Gravando, o volume − marca o momento. Margem: tempo extra no corte.")
+                    Text("Gravando, o volume + marca o momento. Margem: tempo extra no corte.")
                 }
 
                 Section {
