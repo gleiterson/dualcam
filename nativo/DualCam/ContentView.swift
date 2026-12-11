@@ -17,6 +17,7 @@ struct ContentView: View {
     @AppStorage("flowtake.bandHints") private var bandHints = 0
     @State private var showIntro = false
     @State private var shutterFlash = false
+    @ObservedObject private var launch = LaunchAction.shared
 
     @State private var showSettings = false
     @State private var showGallery = false
@@ -143,6 +144,7 @@ struct ContentView: View {
                 engine.flash("Dual liberado: cada take gera 9:16 + 16:9")
             }
         }
+        .onChange(of: launch.pending) { _, _ in handleLaunchAction() }
         .onChange(of: scenePhase) { _, phase in
             // Voltou dos Ajustes do iPhone com a câmera liberada: liga sem precisar reabrir o app.
             if phase == .active, engine.cameraDenied {
@@ -189,6 +191,24 @@ struct ContentView: View {
             }
         }
         if !purchases.loading { checkAccess(firstLook: true) }
+        handleLaunchAction()
+    }
+
+    /// "Gravar com o FlowTake" (Botão de Ação, Atalhos, Siri): começa a gravar assim que a câmera estiver pronta.
+    private func handleLaunchAction() {
+        guard launch.pending == .record, onboarded, engine.isRunning, !engine.cameraDenied else { return }
+        launch.pending = nil
+        guard !engine.isRecording else { return }
+        showSettings = false
+        showGallery = false
+        showPaywall = false
+        engine.review = nil
+        if settings.mode == .photo { store.value.mode = purchases.allows(.dual) ? .dual : .vertical }
+        log("Atalho: gravar ao abrir")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
+            guard !engine.isRecording, !engine.isBusy else { return }
+            engine.startRecording(orientation: motion.orientation)
+        }
     }
 
     // MARK: Ações

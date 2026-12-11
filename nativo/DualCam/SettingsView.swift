@@ -1,4 +1,5 @@
 import SwiftUI
+import AppIntents
 
 struct SettingsView: View {
     @ObservedObject var store: SettingsStore
@@ -86,6 +87,16 @@ struct SettingsView: View {
                     Text("Marcas e cortes")
                 } footer: {
                     Text("Tempo extra no corte, para não pegar uma fala pela metade.")
+                }
+
+                Section {
+                    ShortcutsLink()
+                        .shortcutsLinkStyle(.automaticOutline)
+                        .frame(maxWidth: .infinity)
+                } header: {
+                    Text("Gravar sem abrir o app")
+                } footer: {
+                    Text("Ponha \"Gravar com o FlowTake\" no Botão de Ação ou peça à Siri.")
                 }
 
                 Section {
