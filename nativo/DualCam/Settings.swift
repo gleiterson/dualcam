@@ -31,6 +31,14 @@ enum OutputResolution: String, CaseIterable, Identifiable, Codable {
 enum CodecChoice: String, CaseIterable, Identifiable, Codable {
     case hevc = "HEVC"
     case h264 = "H.264"
+
+    /// Como o iPhone chama: mais claro que a sigla.
+    var label: String {
+        switch self {
+        case .hevc: return "Alta eficiência (HEVC)"
+        case .h264: return "Mais compatível (H.264)"
+        }
+    }
     var id: String { rawValue }
 }
 

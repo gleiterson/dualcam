@@ -14,6 +14,7 @@ e **falha o build** se o erro voltar.
 | E3 | Troca de câmera ficou mais lenta e com "travadinha" ao encurtar as esperas | Esperas menores fazem o quadro novo aparecer antes de a câmera estabilizar | Não reduzir as esperas da troca (0,25 s / 4 quadros / 0,4 s) sem medir antes com as linhas "Troca: … ms" do log | Não |
 | E4 | Build compilou o código antigo | O build foi disparado logo depois do push | Esperar alguns segundos depois do push antes de disparar o build e conferir o SHA da execução | Não (processo) |
 | E6 | Gravando, os botões de foto e marca empurravam o botão de gravar para fora do centro | Barra de baixo com `Spacer`s: um lado mais largo desloca o centro | As barras de baixo usam três colunas iguais (`frame(maxWidth: .infinity)` nos lados); o botão de gravar fica sempre no centro exato | Não |
+| E7 | Vídeos originais com ~2 s mudos no começo (os cortes não) | A estabilização entrega o vídeo com atraso; o arquivo começa no instante do 1º quadro, mas o áudio desse intervalo já tinha sido descartado | Guardar os últimos 4 s de áudio (cópia própria) e gravar no arquivo todo áudio desde o 1º quadro. Conferir no log: "Áudio recuperado do atraso do vídeo" | Não |
 | E5 | Compilação: "multiple global actor attributes" | `@MainActor` repetido numa função já dentro de contexto `@MainActor` | Conferir os atributos ao inserir funções no CameraEngine | O próprio build |
 
 ## Comportamentos aprovados (não mudar sem combinar)

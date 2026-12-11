@@ -328,16 +328,18 @@ struct ContentView: View {
             }
             .followsDevice(iconOrientation)
             .opacity(engine.caps.hasTorch ? 1 : 0.4)
+            .accessibilityLabel(engine.torchOn ? "Lanterna, ligada" : "Lanterna, desligada")
             Spacer()
             VStack(spacing: 4) {
                 formatPill
+                    .accessibilityLabel(settings.mode == .photo ? "Ajustes" : "\(settings.resolution.rawValue), \(settings.fps) quadros por segundo, \(settings.codec.rawValue). Abrir ajustes")
                 if engine.micDenied {
                     Label("Sem microfone", systemImage: "mic.slash.fill")
                         .font(.system(size: 11, weight: .bold))
                         .foregroundStyle(Color.dcFocus)
                         .shadow(radius: 2)
                 }
-                if let minutesLeft {
+                if let minutesLeft, settings.mode != .photo {
                     Text(minutesLeft > 600 ? "+10 h livres" : "≈ \(minutesLeft) min livres")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(minutesLeft < 5 ? Color.dcRec : Color.white.opacity(0.75))
@@ -347,6 +349,7 @@ struct ContentView: View {
             Spacer()
             RoundIconButton(systemName: "gearshape.fill", size: 40) { showSettings = true }
                 .followsDevice(iconOrientation)
+                .accessibilityLabel("Ajustes")
         }
     }
 
@@ -355,11 +358,15 @@ struct ContentView: View {
             showSettings = true
         } label: {
             HStack(spacing: 8) {
-                Text(settings.resolution.rawValue)
-                Rectangle().fill(Color.white.opacity(0.35)).frame(width: 1, height: 12)
-                Text("\(settings.fps)")
-                Rectangle().fill(Color.white.opacity(0.35)).frame(width: 1, height: 12)
-                Text(settings.codec.rawValue)
+                if settings.mode == .photo {
+                    Text("Foto 9:16 + 16:9")
+                } else {
+                    Text(settings.resolution.rawValue)
+                    Rectangle().fill(Color.white.opacity(0.35)).frame(width: 1, height: 12)
+                    Text("\(settings.fps)")
+                    Rectangle().fill(Color.white.opacity(0.35)).frame(width: 1, height: 12)
+                    Text(settings.codec.rawValue)
+                }
             }
             .font(.system(size: 13, weight: .bold))
             .foregroundStyle(.white)
@@ -384,7 +391,12 @@ struct ContentView: View {
             .frame(height: 34)
             .background(Capsule().fill(Color.dcRec))
             Spacer()
-            thermalPill
+            // Temperatura só aparece quando importa (aquecendo ou perdendo quadros).
+            if engine.thermal != "Normal" || engine.droppedFrames > 0 {
+                thermalPill
+            } else {
+                Color.clear.frame(width: 60, height: 34)
+            }
         }
     }
 
@@ -413,12 +425,12 @@ struct ContentView: View {
                 }
             }
             if engine.caps.supportsLock {
-                ShortcutTile(title: "AE/AF", value: engine.manual.aeafLocked ? "Trav." : "Auto",
+                ShortcutTile(title: "AE/AF", value: engine.manual.aeafLocked ? "Travado" : "Auto",
                              active: engine.manual.aeafLocked) {
                     engine.toggleAEAFLock()
                 }
             }
-            ShortcutTile(title: "PRO", value: settings.manualLens ? "Pro" : "Básico", active: settings.manualLens) {
+            ShortcutTile(title: "PRO", value: settings.manualLens ? "Manual" : "Auto", active: settings.manualLens) {
                 openPro(nil)
             }
         }
@@ -502,6 +514,7 @@ struct ContentView: View {
                 engine.toggleCamera()
             }
             .followsDevice(iconOrientation)
+            .accessibilityLabel("Virar câmera")
             .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(.horizontal, 30)
@@ -515,6 +528,7 @@ struct ContentView: View {
                     engine.takePhoto(mode: settings.mode == .photo ? .dual : settings.mode, orientation: engine.recordingOrientation)
                 }
                 .followsDevice(iconOrientation)
+                .accessibilityLabel("Tirar foto durante a gravação")
                 RoundIconButton(systemName: engine.markers.isEmpty ? "bookmark" : "bookmark.fill",
                                 active: !engine.markers.isEmpty) {
                     engine.addMarker()
@@ -542,6 +556,7 @@ struct ContentView: View {
             .followsDevice(iconOrientation)
             .opacity(bandRecorded ? 1 : 0.3)
             .disabled(!bandRecorded)
+            .accessibilityLabel(bandLocked ? "Destravar faixa" : "Travar faixa")
             .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(.horizontal, 30)

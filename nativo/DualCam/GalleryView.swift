@@ -376,7 +376,7 @@ struct AssetViewer: View {
             let total = groups.reduce(0) { $0 + $1.count }
             var message: String
             if total == 0 {
-                message = "Não consegui cortar este vídeo (veja os logs)."
+                message = "Não consegui cortar este vídeo (Ajustes › Reportar problema)."
             } else {
                 do {
                     try await PhotoLibrary.saveClips(groups)

@@ -240,6 +240,11 @@ final class CameraEngine: NSObject, ObservableObject {
     private var plan: RecordingPlan?
     private var recordingActive = false
     private var writingStarted = false
+    /// Áudio dos últimos segundos (dataQueue). A estabilização entrega o vídeo com atraso
+    /// (Cinemática+ chega a ~2 s); sem guardar o áudio desse intervalo, o começo do vídeo ficava mudo.
+    private var audioBacklog: [CMSampleBuffer] = []
+    /// Áudio esperando a trilha aceitar mais dados (mantém a ordem).
+    private var audioPending: [CMSampleBuffer] = []
     private var startTime: CMTime = .invalid
     private var lastLoggedSecond = -1
     private var frameCounter = 0
@@ -1061,12 +1066,13 @@ final class CameraEngine: NSObject, ObservableObject {
                 self.writerBand = nil
                 DispatchQueue.main.async {
                     self.isBusy = false
-                    self.flash("Erro ao iniciar (veja os logs)")
+                    self.flash("Erro ao iniciar (Ajustes › Reportar problema)")
                 }
                 return
             }
             self.plan = plan
             self.writingStarted = false
+            self.audioPending = []
             self.startTime = .invalid
             self.lastLoggedSecond = -1
             self.recordingActive = true
@@ -1121,7 +1127,7 @@ final class CameraEngine: NSObject, ObservableObject {
                     self.isBusy = false
                     self.isRecording = false
                     self.mini.image = nil
-                    self.flash("Nada foi gravado (veja os logs)")
+                    self.flash("Nada foi gravado (Ajustes › Reportar problema)")
                 }
                 return
             }
@@ -1158,7 +1164,7 @@ final class CameraEngine: NSObject, ObservableObject {
     /// Sem acesso ao Fotos, os arquivos ficam no app (Arquivos › FlowTake).
     private func finish(items: [ReviewItem], settings: CaptureSettings, date: Date) {
         guard !items.isEmpty else {
-            DispatchQueue.main.async { self.flash("Falha ao gravar (veja os logs)") }
+            DispatchQueue.main.async { self.flash("Falha ao gravar (Ajustes › Reportar problema)") }
             return
         }
         let n = items.count
@@ -1338,13 +1344,20 @@ final class CameraEngine: NSObject, ObservableObject {
                 DispatchQueue.main.async {
                     self.uiTimer?.invalidate()
                     self.isRecording = false
-                    self.flash("Erro ao gravar (veja os logs)")
+                    self.flash("Erro ao gravar (Ajustes › Reportar problema)")
                 }
                 return
             }
             writers.forEach { $0.writer.startSession(atSourceTime: pts) }
             startTime = pts
             writingStarted = true
+            // Áudio já recebido desde o instante deste quadro entra no arquivo.
+            audioPending = audioBacklog.filter { CMTimeCompare(CMSampleBufferGetPresentationTimeStamp($0), pts) >= 0 }
+            audioBacklog = []
+            if !audioPending.isEmpty {
+                log("Áudio recuperado do atraso do vídeo: \(String(format: "%.2f", CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(audioPending.last!) - pts))) s")
+            }
+            flushAudio()
             log("Primeiro quadro: \(Int(size.width))x\(Int(size.height))")
         }
 
@@ -1481,14 +1494,60 @@ final class CameraEngine: NSObject, ObservableObject {
                 DispatchQueue.main.async { self.audioLevel = level }
             }
         }
-        guard recordingActive, writingStarted else { return }
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
-        guard CMTimeCompare(pts, startTime) >= 0 else { return }
-        for track in [writerFrame, writerBand] {
-            guard let track, track.writer.status == .writing,
-                  let input = track.audioInput, input.isReadyForMoreMediaData else { continue }
-            input.append(sampleBuffer)
+        guard recordingActive, writingStarted else {
+            // Guarda os últimos 4 s: o primeiro quadro do vídeo pode ser de até alguns segundos atrás.
+            // Cópia própria: segurar os buffers da câmera esgotaria o estoque dela.
+            audioBacklog.append(Self.copyAudio(sampleBuffer) ?? sampleBuffer)
+            while let first = audioBacklog.first,
+                  CMTimeGetSeconds(pts - CMSampleBufferGetPresentationTimeStamp(first)) > 4 {
+                audioBacklog.removeFirst()
+            }
+            return
         }
+        guard CMTimeCompare(pts, startTime) >= 0 else { return }
+        audioPending.append(sampleBuffer)
+        flushAudio()
+    }
+
+    /// Copia um bloco de áudio PCM para memória do app.
+    private static func copyAudio(_ sb: CMSampleBuffer) -> CMSampleBuffer? {
+        guard let block = CMSampleBufferGetDataBuffer(sb),
+              let format = CMSampleBufferGetFormatDescription(sb) else { return nil }
+        let length = CMBlockBufferGetDataLength(block)
+        var copy: CMBlockBuffer?
+        guard CMBlockBufferCreateWithMemoryBlock(allocator: kCFAllocatorDefault, memoryBlock: nil,
+                                                 blockLength: length, blockAllocator: kCFAllocatorDefault,
+                                                 customBlockSource: nil, offsetToData: 0, dataLength: length,
+                                                 flags: kCMBlockBufferAssureMemoryNowFlag,
+                                                 blockBufferOut: &copy) == noErr,
+              let copy else { return nil }
+        var pointer: UnsafeMutablePointer<CChar>?
+        guard CMBlockBufferGetDataPointer(copy, atOffset: 0, lengthAtOffsetOut: nil,
+                                          totalLengthOut: nil, dataPointerOut: &pointer) == noErr,
+              let pointer,
+              CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: length, destination: pointer) == noErr
+        else { return nil }
+        var out: CMSampleBuffer?
+        guard CMAudioSampleBufferCreateReadyWithPacketDescriptions(
+            allocator: kCFAllocatorDefault, dataBuffer: copy, formatDescription: format,
+            sampleCount: CMSampleBufferGetNumSamples(sb),
+            presentationTimeStamp: CMSampleBufferGetPresentationTimeStamp(sb),
+            packetDescriptions: nil, sampleBufferOut: &out) == noErr else { return nil }
+        return out
+    }
+
+    /// Envia o áudio na ordem; o que a trilha ainda não aceitou espera o próximo bloco.
+    private func flushAudio() {
+        let tracks = [writerFrame, writerBand].compactMap { $0 }
+            .filter { $0.writer.status == .writing && $0.audioInput != nil }
+        guard !tracks.isEmpty else { audioPending = []; return }
+        while let next = audioPending.first {
+            guard tracks.allSatisfy({ $0.audioInput!.isReadyForMoreMediaData }) else { break }
+            tracks.forEach { $0.audioInput!.append(next) }
+            audioPending.removeFirst()
+        }
+        if audioPending.count > 400 { audioPending.removeFirst(audioPending.count - 400) }
     }
 
     // MARK: Sistema

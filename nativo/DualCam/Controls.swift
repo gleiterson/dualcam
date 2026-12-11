@@ -64,6 +64,8 @@ struct RoundIconButton: View {
                 .foregroundStyle(active ? Color.dcFocus : Color.white)
                 .frame(width: size, height: size)
                 .glass()
+                .frame(width: max(size, 44), height: max(size, 44))   // área de toque mínima da Apple
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -72,6 +74,10 @@ struct RoundIconButton: View {
 // MARK: - Zoom
 
 struct ZoomPills: View {
+    /// ".5" → "0,5" (o VoiceOver lia "ponto cinco").
+    static func spoken(_ label: String) -> String {
+        label.hasPrefix(".") ? "0," + label.dropFirst() : label.replacingOccurrences(of: ".", with: ",")
+    }
     let stops: [ZoomStop]
     /// Zoom atual em "x" (0.5, 1, 2, 3.4...), como no app Câmera.
     let multiplier: CGFloat
@@ -112,6 +118,8 @@ struct ZoomPills: View {
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Zoom \(Self.spoken(stop.label))×")
+                .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
         .padding(4)
@@ -143,10 +151,18 @@ struct ModePicker: View {
                             .tracking(0.6)
                     }
                     .foregroundStyle(m == mode ? Color.dcAmber : Color.white.opacity(locked.contains(m) ? 0.45 : 0.75))
+                    // Além da cor, um ponto embaixo do modo ativo (não depende só da cor).
+                    .overlay(alignment: .bottom) {
+                        if m == mode {
+                            Circle().fill(Color.dcAmber).frame(width: 4, height: 4).offset(y: 9)
+                        }
+                    }
                     .frame(maxWidth: .infinity, minHeight: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(locked.contains(m) ? "\(m.rawValue), bloqueado no modo grátis" : m.rawValue)
+                .accessibilityAddTraits(m == mode ? .isSelected : [])
             }
         }
         .padding(.horizontal, 24)
