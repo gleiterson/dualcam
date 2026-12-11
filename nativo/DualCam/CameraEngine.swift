@@ -273,6 +273,9 @@ final class CameraEngine: NSObject, ObservableObject {
     private var lastBufferSize = CGSize.zero
     private var lastAudioPublish = Date.distantPast
     private var awaitingFreshFrame = false
+    /// Só contam como "imagem nova" quadros capturados depois da troca (com a estabilização,
+    /// ainda chegam ~2 s de quadros antigos da câmera anterior).
+    private var freshFrameSince: CMTime = .invalid
     private var framesAfterSwitch = 0
 
     private var uiTimer: Timer?
@@ -466,8 +469,10 @@ final class CameraEngine: NSObject, ObservableObject {
             }
         }
         if let problem = ObjCCatch.run(self.refreshCaps) { log("Aviso (controles): \(problem)") }
+        let committedAt = Self.hostNow()
         dataQueue.async {
             self.awaitingFreshFrame = true
+            self.freshFrameSince = committedAt
             self.framesAfterSwitch = 0
         }
         let camera = device
@@ -734,6 +739,8 @@ final class CameraEngine: NSObject, ObservableObject {
         isSwitching = true
         switchStart = CFAbsoluteTimeGetCurrent()
         switchSnapshotMirrored = position == .front
+        // Sobra de uma troca anterior não pode encerrar esta antes da hora.
+        dataQueue.async { self.awaitingFreshFrame = false; self.framesAfterSwitch = 0 }
         lock.lock(); switchWork = work; lock.unlock()
         // Sem quadros chegando (ex.: sessão parada): segue mesmo assim.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { self.runPendingSwitchWork() }
@@ -1456,7 +1463,7 @@ final class CameraEngine: NSObject, ObservableObject {
                 self.runPendingSwitchWork()
             }
         }
-        if awaitingFreshFrame {
+        if awaitingFreshFrame, !freshFrameSince.isValid || CMTimeCompare(pts, freshFrameSince) >= 0 {
             framesAfterSwitch += 1
             if framesAfterSwitch >= 4 {
                 awaitingFreshFrame = false
