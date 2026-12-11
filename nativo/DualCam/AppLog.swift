@@ -14,7 +14,7 @@ final class AppLog: ObservableObject {
     private let formatter: DateFormatter
 
     private init() {
-        fileURL = AppFolders.internal.appendingPathComponent("registros.txt")
+        fileURL = AppFolders.privada.appendingPathComponent("registros.txt")
         // Nome antigo, que aparecia no app Arquivos.
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         try? FileManager.default.removeItem(at: docs.appendingPathComponent("dualcam-log.txt"))
@@ -58,7 +58,7 @@ func log(_ message: String) {
 /// Pastas do app.
 enum AppFolders {
     /// Arquivos internos (marcas, registros): não aparecem no app Arquivos, então ninguém apaga sem querer.
-    static var internal: URL {
+    static var privada: URL {
         let url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("FlowTake", isDirectory: true)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)

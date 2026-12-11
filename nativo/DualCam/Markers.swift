@@ -6,7 +6,7 @@ import AVFoundation
 enum MarkerStore {
     /// Pasta interna do app (antes ficava em Documentos e aparecia no app Arquivos).
     private static var fileURL: URL {
-        let url = AppFolders.internal.appendingPathComponent("marcas.json")
+        let url = AppFolders.privada.appendingPathComponent("marcas.json")
         let old = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("marcas.json")
         if FileManager.default.fileExists(atPath: old.path) {
