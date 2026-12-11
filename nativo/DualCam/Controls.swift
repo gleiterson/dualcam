@@ -239,22 +239,27 @@ struct ShortcutTile: View {
     let action: () -> Void
     @Environment(\.tileOrientation) private var orientation
 
+    @State private var longFired = false
+
     var body: some View {
-        if let onLongPress {
-            label
-                .contentShape(Rectangle())
-                .onTapGesture(perform: action)
-                .onLongPressGesture(minimumDuration: 0.5) {
-                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                    onLongPress()
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(.isButton)
-                .accessibilityHint("Toque e segure para travar")
-        } else {
-            Button(action: action) { label }
-                .buttonStyle(.plain)
-        }
+        // Botão normal + toque longo simultâneo: o toque longo não fica preso atrás do toque
+        // (onTapGesture + onLongPressGesture falhava no aparelho). Depois do toque longo,
+        // o toque que vem ao soltar o dedo é ignorado.
+        Button {
+            if longFired { longFired = false; return }
+            action()
+        } label: { label }
+        .buttonStyle(.plain)
+        .simultaneousGesture(
+            LongPressGesture(minimumDuration: 0.5).onEnded { _ in
+                guard let onLongPress else { return }
+                longFired = true
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                onLongPress()
+            },
+            including: onLongPress == nil ? .subviews : .all
+        )
+        .accessibilityHint(onLongPress == nil ? "" : "Toque e segure para travar")
     }
 
     private var label: some View {
