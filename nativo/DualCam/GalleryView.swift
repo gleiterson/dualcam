@@ -202,7 +202,7 @@ struct AssetViewer: View {
 
     private var cutMenu: some View {
         Menu {
-            Section("Salvar clipe (\(CaptureSettings.saved().clipSeconds) s antes e depois)") {
+            Section("Salvar clipe (\(SettingsStore.saved().clipSeconds) s antes e depois)") {
                 ForEach(Array(marks.enumerated()), id: \.offset) { i, t in
                     Button("Clipe da marca \(i + 1) · \(MarkerChips.text(t))") { request(.clip(t)) }
                 }
@@ -232,7 +232,7 @@ struct AssetViewer: View {
         guard !working else { return }
         working = true
         player?.pause()
-        let seconds = Double(CaptureSettings.saved().clipSeconds)
+        let seconds = Double(SettingsStore.saved().clipSeconds)
         var sources = [asset]
         if both, let sibling { sources.append(sibling) }
         Task {
