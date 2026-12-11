@@ -118,7 +118,27 @@ final class CameraEngine: NSObject, ObservableObject {
     @Published var switchSnapshotMirrored = false
     @Published var pan: CGFloat = 0.5 {
         didSet {
-            lock.lock(); panValue = pan; lock.unlock()
+            lock.lock()
+            panValue = pan
+            // Arrastou com o dedo: o automático espera um pouco antes de voltar a seguir.
+            if !autoUpdatingPan { manualPanUntil = CACurrentMediaTime() + 2.5 }
+            lock.unlock()
+        }
+    }
+
+    // Enquadramento automático
+    private let autoFramer = AutoFramer()
+    private var autoFrameOn = false          // protegido por `lock`
+    private var manualPanUntil: CFTimeInterval = 0
+    private var autoUpdatingPan = false      // main: a mudança de `pan` veio do automático
+    private var autoPanPublishCounter = 0
+
+    /// Liga/desliga o enquadramento automático (só quando a faixa está sendo usada e destravada).
+    func setAutoFrame(_ on: Bool) {
+        lock.lock(); let was = autoFrameOn; autoFrameOn = on; lock.unlock()
+        if on != was {
+            autoFramer.reset()
+            log("Enquadramento automático: \(on ? "ligado" : "desligado")")
         }
     }
 
@@ -1238,6 +1258,7 @@ final class CameraEngine: NSObject, ObservableObject {
         let currentPan = panValue
         let zebra = wantZebra
         let histo = wantHistogram
+        let autoOn = autoFrameOn && CACurrentMediaTime() > manualPanUntil
         let photo = photoRequest
         photoRequest = nil
         lock.unlock()
@@ -1260,6 +1281,8 @@ final class CameraEngine: NSObject, ObservableObject {
                 DispatchQueue.main.async { self.endSwitch() }
             }
         }
+
+        if autoOn { followPerson(image, layout: layout, current: currentPan) }
 
         if let photo { capturePhoto(image, layout: layout, pan: currentPan, request: photo) }
         if (zebra || histo) && frameCounter % 6 == 0 {
@@ -1335,6 +1358,27 @@ final class CameraEngine: NSObject, ObservableObject {
             track.droppedFrames += 1
             if track.droppedFrames % 30 == 1 {
                 log("\(track.name): append falhou • \(track.writer.error?.localizedDescription ?? "sem detalhe")")
+            }
+        }
+    }
+
+    /// Move a faixa suavemente em direção à pessoa (chamado a cada quadro, no dataQueue).
+    private func followPerson(_ image: CIImage, layout: CropLayout, current: CGFloat) {
+        autoFramer.submit(image)
+        guard let y = autoFramer.currentTarget() else { return }
+        let goal = layout.pan(forDisplayCenterY: y)
+        let diff = goal - current
+        guard abs(diff) > 0.025 else { return }                 // zona morta: não fica tremendo
+        let step = max(min(diff * 0.06, 0.012), -0.012)         // suave, com velocidade máxima
+        let next = min(max(current + step, 0), 1)
+        lock.lock(); panValue = next; lock.unlock()
+        autoPanPublishCounter += 1
+        if autoPanPublishCounter % 2 == 0 {
+            DispatchQueue.main.async {
+                self.autoUpdatingPan = true
+                self.lock.lock(); let latest = self.panValue; self.lock.unlock()
+                self.pan = latest
+                self.autoUpdatingPan = false
             }
         }
     }

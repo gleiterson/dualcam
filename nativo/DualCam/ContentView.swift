@@ -81,6 +81,7 @@ struct ContentView: View {
         }
         .onChange(of: engine.bufferSize) { _, _ in updateMinutes() }
         .onChange(of: engine.wantsReview) { _, _ in askReviewIfReady() }
+        .onChange(of: autoFrameActive, initial: true) { _, on in engine.setAutoFrame(on) }
         .onChange(of: engine.review == nil) { _, _ in askReviewIfReady() }
         .onChange(of: engine.isRecording) { _, recording in
             if recording {
@@ -144,6 +145,11 @@ struct ContentView: View {
     }
 
 
+    /// A faixa segue a pessoa: ligado nos Ajustes, faixa em uso e destravada, fora do painel Pro.
+    private var autoFrameActive: Bool {
+        settings.autoFrame && bandRecorded && !bandLocked && settings.mode != .photo && !showSettings
+    }
+
     /// Pede avaliação depois de um take salvo, sem atrapalhar a revisão nem uma gravação.
     private func askReviewIfReady() {
         guard engine.wantsReview, engine.review == nil, !engine.isRecording, !showPaywall else { return }
@@ -181,6 +187,7 @@ struct ContentView: View {
                         showGrid: settings.grid,
                         showLabels: settings.formatLabels,
                         socialGuide: settings.socialGuide,
+                        autoFrame: autoFrameActive,
                         zebra: settings.zebra ? engine.zebraImage : nil,
                         showLevel: settings.level && motion.isUpright,
                         levelAngle: motion.angle,

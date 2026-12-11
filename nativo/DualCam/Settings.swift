@@ -120,6 +120,7 @@ struct CaptureSettings: Codable, Equatable {
     var socialGuide: SocialGuide = .off
     /// Clipe do marcador: segundos antes e depois da marca (3 ou 5).
     var clipSeconds = 5
+    var autoFrame = false
     var microphone = true
     var grid = true
     var level = true
@@ -148,6 +149,7 @@ struct CaptureSettings: Codable, Equatable {
         formatLabels = (try? c.decodeIfPresent(Bool.self, forKey: .formatLabels)) ?? d.formatLabels
         socialGuide = (try? c.decodeIfPresent(SocialGuide.self, forKey: .socialGuide)) ?? d.socialGuide
         clipSeconds = (try? c.decodeIfPresent(Int.self, forKey: .clipSeconds)) ?? d.clipSeconds
+        autoFrame = (try? c.decodeIfPresent(Bool.self, forKey: .autoFrame)) ?? d.autoFrame
         microphone = (try? c.decodeIfPresent(Bool.self, forKey: .microphone)) ?? d.microphone
         grid = (try? c.decodeIfPresent(Bool.self, forKey: .grid)) ?? d.grid
         level = (try? c.decodeIfPresent(Bool.self, forKey: .level)) ?? d.level

@@ -16,6 +16,7 @@ struct ViewfinderOverlay: View {
     let showGrid: Bool
     var showLabels: Bool = true
     var socialGuide: SocialGuide = .off
+    var autoFrame = false
     let zebra: CGImage?
     let showLevel: Bool
     let levelAngle: Double
@@ -269,7 +270,7 @@ struct ViewfinderOverlay: View {
     }
 
     private var bandHandle: some View {
-        Image(systemName: "chevron.up.chevron.down")
+        Image(systemName: autoFrame ? "person.fill.viewfinder" : "chevron.up.chevron.down")
             .font(.system(size: 11, weight: .bold))
             .foregroundStyle(Color.dcCyan)
             .frame(width: 44, height: 22)

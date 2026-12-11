@@ -84,6 +84,14 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Toggle("Faixa segue a pessoa (beta)", isOn: $store.value.autoFrame)
+                } header: {
+                    Text("Enquadramento automático")
+                } footer: {
+                    Text("A faixa azul acompanha sozinha a pessoa no quadro, com movimento suave. Se você arrastar a faixa, ela espera 2 s e volta a seguir. Com a faixa travada, fica parada. Tudo é feito no iPhone.")
+                }
+
+                Section {
                     ChoiceBar(options: [3, 5], selection: $store.value.clipSeconds) { "\($0) s antes e depois" }
                 } header: {
                     Text("Clipe do marcador")
