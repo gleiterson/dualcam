@@ -110,6 +110,53 @@ enum FileFormat: String, CaseIterable, Identifiable, Codable {
     var fileExtension: String { self == .mov ? "mov" : "mp4" }
 }
 
+/// Velocidade da troca de zoom durante a gravação. O valor bruto fica salvo nos ajustes: não mudar.
+enum ZoomTransition: String, CaseIterable, Identifiable, Codable {
+    case instant = "instantanea"
+    case fast = "rapida"
+    case smooth = "suave"
+    case cinema = "cinema"
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .instant: return "Instantânea"
+        case .fast: return "Rápida"
+        case .smooth: return "Suave"
+        case .cinema: return "Cinema"
+        }
+    }
+
+    /// Duração da troca pelos botões (s). 0 = como antes (rampa rápida do iOS).
+    var duration: Double {
+        switch self {
+        case .instant: return 0
+        case .fast: return 0.4
+        case .smooth: return 1.0
+        case .cinema: return 2.0
+        }
+    }
+
+    /// Amortecimento da pinça (constante de tempo, s). 0 = segue o dedo direto.
+    var pinchLag: Double {
+        switch self {
+        case .instant: return 0
+        case .fast: return 0.08
+        case .smooth: return 0.18
+        case .cinema: return 0.35
+        }
+    }
+
+    var note: String {
+        switch self {
+        case .instant: return "Troca seca, como no app Câmera."
+        case .fast: return "Transição curta e discreta."
+        case .smooth: return "Acelera e freia em cerca de 1 s."
+        case .cinema: return "Movimento lento, de cinema (2 s)."
+        }
+    }
+}
+
 enum CaptureMode: String, CaseIterable, Identifiable, Codable {
     case vertical = "SÓ 9:16"
     case dual = "DUAL"
@@ -130,6 +177,7 @@ struct CaptureSettings: Codable, Equatable {
     var fps: Int = 30
     var codec: CodecChoice = .hevc
     var stabilization: StabilizationChoice = .standard
+    var zoomTransition: ZoomTransition = .cinema
     var quality: QualityChoice = .medium
     var fileFormat: FileFormat = .mp4
     var formatLabels = true
@@ -159,6 +207,7 @@ struct CaptureSettings: Codable, Equatable {
         fps = (try? c.decodeIfPresent(Int.self, forKey: .fps)) ?? d.fps
         codec = (try? c.decodeIfPresent(CodecChoice.self, forKey: .codec)) ?? d.codec
         stabilization = (try? c.decodeIfPresent(StabilizationChoice.self, forKey: .stabilization)) ?? d.stabilization
+        zoomTransition = (try? c.decodeIfPresent(ZoomTransition.self, forKey: .zoomTransition)) ?? d.zoomTransition
         quality = (try? c.decodeIfPresent(QualityChoice.self, forKey: .quality)) ?? d.quality
         fileFormat = (try? c.decodeIfPresent(FileFormat.self, forKey: .fileFormat)) ?? d.fileFormat
         formatLabels = (try? c.decodeIfPresent(Bool.self, forKey: .formatLabels)) ?? d.formatLabels

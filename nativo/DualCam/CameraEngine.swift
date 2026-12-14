@@ -690,11 +690,17 @@ final class CameraEngine: NSObject, ObservableObject {
             return
         }
         zoomLabel = stop.label
+        // Gravando: transição suave na velocidade escolhida (Ajustes > Transição de zoom).
+        let duration = isRecording ? uiSettings.zoomTransition.duration : 0
         sessionQueue.async {
             if self.config.manualLens { self.currentStopLabel = stop.label }
+            if duration > 0 {
+                self.animateZoom(to: stop.factor, duration: duration)
+                return
+            }
+            self.stopZoomAnimation()
             self.withDevice { camera in
-                let z = min(max(stop.factor, camera.minAvailableVideoZoomFactor), camera.maxAvailableVideoZoomFactor)
-                camera.ramp(toVideoZoomFactor: z, withRate: 8)
+                camera.ramp(toVideoZoomFactor: Self.clampZoom(stop.factor, camera), withRate: 8)
             }
         }
     }
@@ -714,14 +720,100 @@ final class CameraEngine: NSObject, ObservableObject {
         let m = min(max(wanted, minM), maxM)
         zoomMultiplier = m
         if let stop = caps.zoomStops.last(where: { $0.multiplier <= m + 0.01 }) { zoomLabel = stop.label }
+        // Gravando: a câmera persegue o dedo com amortecimento, sem passar o tremor para o vídeo.
+        let lag = isRecording ? uiSettings.zoomTransition.pinchLag : 0
         sessionQueue.async {
+            // Câmera virtual: fator = base × m. Lente física: principal = m; ultra-angular = m × 2.
+            let factor: CGFloat = !pro ? self.zoomBase * m : (onUltra ? m * 2 : m)
+            if lag > 0 {
+                self.followZoom(to: factor, lag: lag)
+                return
+            }
+            self.stopZoomAnimation()
             self.withDevice { camera in
-                // Câmera virtual: fator = base × m. Lente física: principal = m; ultra-angular = m × 2.
-                let factor: CGFloat = !pro ? self.zoomBase * m : (onUltra ? m * 2 : m)
-                camera.videoZoomFactor = min(max(factor, camera.minAvailableVideoZoomFactor),
-                                             camera.maxAvailableVideoZoomFactor)
+                camera.videoZoomFactor = Self.clampZoom(factor, camera)
             }
         }
+    }
+
+    // MARK: Zoom suave (só no sessionQueue)
+    // O iOS só oferece rampa de velocidade constante. Aqui o fator é aplicado a cada ~16 ms:
+    // botões = curva que acelera e freia (ease-in-out); pinça = segue o alvo com atraso exponencial.
+    // As contas são em escala logarítmica, para 1→2× e 2→4× parecerem iguais.
+
+    private enum ZoomMotion {
+        case ease(from: CGFloat, to: CGFloat, start: CFAbsoluteTime, duration: Double)
+        case follow(to: CGFloat, lag: Double)
+    }
+    private var zoomMotion: ZoomMotion?
+    private var zoomTimer: DispatchSourceTimer?
+    private weak var zoomDevice: AVCaptureDevice?
+    private var zoomLastTick: CFAbsoluteTime = 0
+
+    private static func clampZoom(_ z: CGFloat, _ camera: AVCaptureDevice) -> CGFloat {
+        min(max(z, camera.minAvailableVideoZoomFactor), camera.maxAvailableVideoZoomFactor)
+    }
+
+    private func animateZoom(to target: CGFloat, duration: Double) {
+        guard let camera = device else { return }
+        let to = Self.clampZoom(target, camera)
+        let from = camera.videoZoomFactor
+        guard from > 0, abs(log(to / from)) > 0.001 else { stopZoomAnimation(); return }
+        zoomMotion = .ease(from: from, to: to, start: CFAbsoluteTimeGetCurrent(), duration: duration)
+        startZoomTimer(camera)
+    }
+
+    private func followZoom(to target: CGFloat, lag: Double) {
+        guard let camera = device else { return }
+        zoomMotion = .follow(to: Self.clampZoom(target, camera), lag: lag)
+        startZoomTimer(camera)
+    }
+
+    private func startZoomTimer(_ camera: AVCaptureDevice) {
+        if zoomDevice !== camera || zoomTimer == nil { zoomLastTick = CFAbsoluteTimeGetCurrent() }
+        zoomDevice = camera
+        guard zoomTimer == nil else { return }
+        let timer = DispatchSource.makeTimerSource(queue: sessionQueue)
+        timer.schedule(deadline: .now(), repeating: .milliseconds(16), leeway: .milliseconds(2))
+        timer.setEventHandler { [weak self] in self?.zoomTick() }
+        zoomTimer = timer
+        timer.resume()
+    }
+
+    private func stopZoomAnimation() {
+        zoomTimer?.cancel()
+        zoomTimer = nil
+        zoomMotion = nil
+        zoomDevice = nil
+    }
+
+    private func zoomTick() {
+        // Câmera trocada no meio (lente, frontal, modo): para a animação.
+        guard let motion = zoomMotion, let camera = device, camera === zoomDevice else {
+            stopZoomAnimation(); return
+        }
+        let now = CFAbsoluteTimeGetCurrent()
+        let dt = max(now - zoomLastTick, 0)
+        zoomLastTick = now
+        let current = camera.videoZoomFactor
+        guard current > 0 else { stopZoomAnimation(); return }
+        var next: CGFloat
+        var done = false
+        switch motion {
+        case let .ease(from, to, start, duration):
+            let p = min(max((now - start) / duration, 0), 1)
+            let e = p < 0.5 ? 4 * p * p * p : 1 - pow(-2 * p + 2, 3) / 2   // cúbica: acelera e freia
+            next = from * pow(to / from, CGFloat(e))
+            done = p >= 1
+        case let .follow(to, lag):
+            let k = 1 - exp(-dt / lag)
+            next = current * pow(to / current, CGFloat(k))
+            if abs(log(to / next)) < 0.002 { next = to; done = true }
+        }
+        if abs(next - current) > 0.0001 {
+            withDevice { $0.videoZoomFactor = Self.clampZoom(next, $0) }
+        }
+        if done { stopZoomAnimation() }
     }
 
     // MARK: Transição de troca

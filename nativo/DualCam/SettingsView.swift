@@ -45,6 +45,15 @@ struct SettingsView: View {
                             .foregroundStyle(.secondary)
                     }
 
+                    VStack(alignment: .leading, spacing: 4) {
+                        Picker("Transição de zoom", selection: $store.value.zoomTransition) {
+                            ForEach(ZoomTransition.allCases) { Text($0.label).tag($0) }
+                        }
+                        Text(store.value.zoomTransition.note + " Só durante a gravação.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+
                     Toggle("Microfone", isOn: $store.value.microphone)
                         .disabled(engine.micDenied)
                     if engine.micDenied {
