@@ -24,7 +24,7 @@ e **falha o build** se o erro voltar.
 - **Cores:** amarelo = moldura, azul = faixa. Em pé, 9:16 amarelo e 16:9 azul; deitado, inverte (segue o visor). No álbum e na tesoura, a cor segue o arquivo (moldura ou faixa).
 - **Tesoura:** Antes/Depois da marca sempre visível; a margem (3 s ou 5 s, padrão 3 s, nos Ajustes) soma no lado oposto da escolha; "Dividir nas marcas" nunca usa margem; nenhum clipe com menos de 1 s.
 - **Vídeo com marcas** abre 2 s antes da primeira marca.
-- **Rastreio da faixa:** rosto no meio (0,48), com limite para não cortar a testa; velocidade aprovada.
+- **Rastreio da faixa:** rosto no meio (0,48), com limite para não cortar a testa. Movimento (dez/2026, em teste): filtro 1€ na detecção, mola criticamente amortecida (0,2 s, até 2,5 pan/s), zona de conforto com histerese (sai com 0,02, assenta com 0,004), passo pelo tempo de captura (PTS, nunca o relógio de chegada) e previsão de ~0,1 s na direção do movimento.
 - **Faixa azul:** anda junto com o dedo (não pula para onde o dedo encostou).
 - **Miniatura ao vivo:** removida nas câmeras do mesmo lado; volta só no modo frente + trás.
 - **Botão de gravar:** sempre no centro exato da tela, gravando ou não (como na Câmera do iPhone).

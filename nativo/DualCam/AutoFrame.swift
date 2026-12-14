@@ -1,25 +1,62 @@
 import Vision
 import CoreImage
+import CoreMedia
 import QuartzCore
+
+/// Filtro 1€ (Casiez, Roussel e Vogel, CHI 2012): suaviza muito quando a pessoa está parada
+/// (tira o tremor da detecção) e quase nada quando ela se move rápido (não atrasa).
+struct OneEuroFilter {
+    var minCutoff: Double   // Hz: corte com a pessoa parada (menor = mais liso)
+    var beta: Double        // quanto o corte sobe com a velocidade (maior = menos atraso)
+    var dCutoff: Double = 1.0
+    private(set) var value: Double?
+    private(set) var speed: Double = 0   // unidades por segundo, já suavizada
+
+    init(minCutoff: Double, beta: Double) { self.minCutoff = minCutoff; self.beta = beta }
+
+    private static func alpha(_ cutoff: Double, _ dt: Double) -> Double {
+        let tau = 1 / (2 * Double.pi * cutoff)
+        return 1 / (1 + tau / dt)
+    }
+
+    mutating func filter(_ x: Double, dt: Double) -> Double {
+        guard let prev = value, dt > 0 else { value = x; speed = 0; return x }
+        let rawSpeed = (x - prev) / dt
+        speed += Self.alpha(dCutoff, dt) * (rawSpeed - speed)
+        let cutoff = minCutoff + beta * abs(speed)
+        let out = prev + Self.alpha(cutoff, dt) * (x - prev)
+        value = out
+        return out
+    }
+
+    mutating func reset() { value = nil; speed = 0 }
+}
 
 /// Enquadramento automático: acha a pessoa no quadro e diz para onde a faixa deve ir.
 /// Tudo no aparelho (Vision), sem enviar nada para fora.
 final class AutoFramer {
-    private let queue = DispatchQueue(label: "flowtake.autoframe", qos: .utility)
+    private let queue = DispatchQueue(label: "flowtake.autoframe", qos: .userInitiated)
     private let lock = NSLock()
     private var busy = false
     private var lastRun: CFTimeInterval = 0
-    /// Centro vertical da pessoa (0 = topo do quadro, 1 = base) e quando foi visto.
-    /// Alvo: centro do rosto e topo da cabeça (0 = topo do quadro, 1 = base).
-    struct Target { var center: CGFloat; var headTop: CGFloat }
-    private var target: Target?
-    private var targetTime: CFTimeInterval = 0
+    /// Alvo: centro do rosto e topo da cabeça (0 = topo do quadro, 1 = base), já filtrados,
+    /// a velocidade do rosto (quadro por segundo) e o instante de captura do quadro analisado.
+    struct Target { var center: CGFloat; var headTop: CGFloat; var velocity: CGFloat; var time: CMTime }
+    private var target: Target?          // protegido por `lock`
 
-    /// Manda um quadro para análise (no máximo ~14 por segundo, um por vez).
-    func submit(_ image: CIImage) {
+    // Só na `queue`.
+    private var centerFilter = OneEuroFilter(minCutoff: 1.2, beta: 8)
+    private var headFilter = OneEuroFilter(minCutoff: 1.2, beta: 8)
+    private var lastDetection: CMTime = .invalid
+    /// Diferença entre o rosto e a estimativa pelo corpo (aprendida quando os dois aparecem):
+    /// quando o rosto some (virou de costas, borrou), o alvo não pula.
+    private var bodyOffset: (center: CGFloat, headTop: CGFloat) = (0, 0)
+
+    /// Manda um quadro para análise (no máximo ~20 por segundo, um por vez).
+    func submit(_ image: CIImage, at pts: CMTime) {
         let now = CACurrentMediaTime()
         lock.lock()
-        let skip = busy || now - lastRun < 0.07
+        let skip = busy || now - lastRun < 0.05
         if !skip { busy = true; lastRun = now }
         lock.unlock()
         if skip { return }
@@ -33,28 +70,53 @@ final class AutoFramer {
             bodies.upperBodyOnly = true
             let handler = VNImageRequestHandler(ciImage: small, options: [:])
             do { try handler.perform([faces, bodies]) } catch { return }
-            self.lock.lock()
-            let previous = self.target?.center
-            self.lock.unlock()
+            let previous = self.centerFilter.value.map { CGFloat($0) }
+            let bodyBoxes = bodies.results?.map(\.boundingBox) ?? []
 
             // 1º: o rosto (mais preciso). 2º: a parte de cima do corpo (pessoa de costas ou longe).
             // O retângulo do rosto do Vision vai das sobrancelhas ao queixo: a testa e o cabelo
-            // ficam acima dele (~45% da altura do rosto).
-            var found: Target?
+            // ficam acima dele.
+            var raw: (center: CGFloat, headTop: CGFloat)?
             if let face = Self.best(faces.results?.map(\.boundingBox) ?? [], near: previous) {
                 let top = 1 - face.maxY, bottom = 1 - face.minY
-                // Centro do próprio rosto (entre olhos e boca); testa só para garantir o respiro.
-                found = Target(center: (top + bottom) / 2, headTop: top - face.height * 0.3)
-            } else if let body = Self.best(bodies.results?.map(\.boundingBox) ?? [], near: previous) {
-                let headTop = 1 - body.maxY
-                found = Target(center: headTop + body.height * 0.15, headTop: headTop)
+                let f = (center: (top + bottom) / 2, headTop: top - face.height * 0.3)
+                raw = f
+                // Corpo da mesma pessoa: aprende a diferença para usar quando o rosto sumir.
+                if let body = bodyBoxes.first(where: { $0.minX <= face.midX && face.midX <= $0.maxX && $0.maxY >= face.midY }) {
+                    let b = Self.bodyEstimate(body)
+                    self.bodyOffset.center += (f.center - b.center - self.bodyOffset.center) * 0.2
+                    self.bodyOffset.headTop += (f.headTop - b.headTop - self.bodyOffset.headTop) * 0.2
+                }
+            } else if let body = Self.best(bodyBoxes, near: previous) {
+                let b = Self.bodyEstimate(body)
+                raw = (b.center + self.bodyOffset.center, b.headTop + self.bodyOffset.headTop)
             }
-            guard let found else { return }
+            guard let raw else { return }
+
+            // Tempo de captura (não de chegada): os quadros chegam em rajadas com a estabilização.
+            var dt = 0.0
+            if self.lastDetection.isValid, pts.isValid {
+                dt = CMTimeGetSeconds(CMTimeSubtract(pts, self.lastDetection))
+            }
+            if !(dt > 0) || dt > 1.0 {
+                // Primeira vez ou pessoa reencontrada: começa direto onde ela está.
+                self.centerFilter.reset(); self.headFilter.reset()
+                dt = 0
+            }
+            self.lastDetection = pts
+            let c = self.centerFilter.filter(Double(min(max(raw.center, 0), 1)), dt: dt)
+            let h = self.headFilter.filter(Double(min(max(raw.headTop, 0), 1)), dt: dt)
             self.lock.lock()
-            self.target = Target(center: min(max(found.center, 0), 1), headTop: min(max(found.headTop, 0), 1))
-            self.targetTime = CACurrentMediaTime()
+            self.target = Target(center: CGFloat(c), headTop: CGFloat(h),
+                                 velocity: CGFloat(self.centerFilter.speed), time: pts)
             self.lock.unlock()
         }
+    }
+
+    /// Estimativa do rosto pela caixa da parte de cima do corpo.
+    private static func bodyEstimate(_ body: CGRect) -> (center: CGFloat, headTop: CGFloat) {
+        let headTop = 1 - body.maxY
+        return (headTop + body.height * 0.15, headTop)
     }
 
     /// A maior; com várias parecidas, a mais perto de onde já estava (não pula de pessoa).
@@ -68,14 +130,21 @@ final class AutoFramer {
         return s
     }
 
-    /// Último alvo visto há pouco (some depois de 1,5 s sem ver ninguém: a faixa fica parada).
-    func currentTarget() -> Target? {
+    /// Último alvo visto até 1 s antes do quadro `pts` (sem ninguém: a faixa freia e fica parada).
+    func currentTarget(at pts: CMTime) -> Target? {
         lock.lock(); defer { lock.unlock() }
-        guard let target, CACurrentMediaTime() - targetTime < 1.0 else { return nil }
+        guard let target else { return nil }
+        if pts.isValid, target.time.isValid,
+           CMTimeGetSeconds(CMTimeSubtract(pts, target.time)) > 1.0 { return nil }
         return target
     }
 
     func reset() {
         lock.lock(); target = nil; lock.unlock()
+        queue.async {
+            self.centerFilter.reset(); self.headFilter.reset()
+            self.lastDetection = .invalid
+            self.bodyOffset = (0, 0)
+        }
     }
 }

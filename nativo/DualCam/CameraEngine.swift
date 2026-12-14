@@ -149,7 +149,30 @@ final class CameraEngine: NSObject, ObservableObject {
     private var autoUpdatingPan = false      // main: a mudança de `pan` veio do automático
     private var autoPanPublishCounter = 0
     private var autoLandscape = false         // protegido por `lock`
-    private var lastFollowTime: CFTimeInterval = 0
+    private var lastFollowPTS: CMTime = .invalid  // dataQueue
+    private var followVelocity: CGFloat = 0        // dataQueue: velocidade da faixa (pan/s)
+    private var followMoving = false              // dataQueue
+    private var followHold: CGFloat = 0.5         // dataQueue: onde a faixa assentou
+
+    /// Mola criticamente amortecida (Game Programming Gems 4, o mesmo do SmoothDamp da Unity):
+    /// chega ao alvo em ~`smoothTime`, sem passar dele e sem salto de velocidade.
+    private static func smoothDamp(_ current: CGFloat, to target: CGFloat, velocity: inout CGFloat,
+                                   smoothTime: CGFloat, maxSpeed: CGFloat, dt: CGFloat) -> CGFloat {
+        let omega = 2 / max(smoothTime, 0.0001)
+        let x = omega * dt
+        let decay = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x)
+        let maxChange = maxSpeed * smoothTime
+        let change = min(max(current - target, -maxChange), maxChange)
+        let goal = current - change
+        let temp = (velocity + omega * change) * dt
+        velocity = (velocity - omega * temp) * decay
+        var out = goal + (change + temp) * decay
+        if (target - current > 0) == (out > target) {   // não passa do alvo
+            out = target
+            velocity = 0
+        }
+        return out
+    }
 
     /// Liga/desliga o enquadramento automático (só quando a faixa está sendo usada e destravada).
     func setAutoFrame(_ on: Bool, landscape: Bool = false) {
@@ -1651,32 +1674,71 @@ final class CameraEngine: NSObject, ObservableObject {
     }
 
     /// Move a faixa suavemente em direção à pessoa (chamado a cada quadro, no dataQueue).
+    /// Câmera virtual com mola criticamente amortecida (como as câmeras de jogo e os gimbals):
+    /// a velocidade nunca dá salto, então o movimento entra e sai sem tranco.
     private func followPerson(_ image: CIImage, layout: CropLayout, current: CGFloat, framePTS: CMTime) {
-        autoFramer.submit(image)
-        let now = CACurrentMediaTime()
-        let dt = min(max(now - lastFollowTime, 0), 0.1)
-        lastFollowTime = now
-        guard let t = autoFramer.currentTarget() else { return }
-        lock.lock(); let landscape = autoLandscape; lock.unlock()
-        let goal: CGFloat
-        if landscape {
-            // Deitado (faixa 9:16): para quem segura, o eixo é o lado a lado → cabeça no centro.
-            goal = layout.pan(placing: t.center, at: 0.5)
-        } else {
-            // Em pé (faixa 16:9): cabeça um pouco acima do meio e sempre com um respiro
-            // acima do cabelo (nada de cortar a testa quando o rosto está perto).
-            // Calibrado no teste: 0,42 cortava a testa; cabeça inteira a 0,45 cortava a boca.
-            let centered = layout.pan(placing: t.center, at: 0.48)
-            let headroom = layout.pan(placing: t.headTop, at: 0.03)
-            goal = min(centered, headroom)
+        autoFramer.submit(image, at: framePTS)
+        // Passo pelo tempo de captura: é ele que vira o tempo do vídeo. O relógio de chegada
+        // oscila (a estabilização entrega em rajadas) e deixava o movimento irregular no arquivo.
+        var dt = 1.0 / 30
+        var gap = false
+        if lastFollowPTS.isValid, framePTS.isValid {
+            let d = CMTimeGetSeconds(CMTimeSubtract(framePTS, lastFollowPTS))
+            if d > 0.25 || d <= 0 { gap = true } else { dt = d }
+        } else { gap = true }
+        lastFollowPTS = framePTS
+        if gap {
+            // Recomeço (ligou, voltou do arrasto manual, trocou de câmera): parte do repouso.
+            followVelocity = 0
+            followMoving = false
+            followHold = current
         }
-        let diff = goal - current
-        guard abs(diff) > 0.015 else { return }                 // zona morta: não fica tremendo
-        // Aproxima ~95% em 0,6 s e no máximo 1,5 "faixas" por segundo.
-        let alpha = 1 - exp(-dt / 0.2)
-        let maxStep = 1.5 * dt
-        let step = max(min(diff * alpha, maxStep), -maxStep)
-        let next = min(max(current + step, 0), 1)
+
+        var next: CGFloat
+        if let t = autoFramer.currentTarget(at: framePTS) {
+            // A detecção vem de um quadro um pouco anterior: prevê onde a pessoa está agora
+            // e um pouquinho à frente (o "respiro" que o operador de câmera dá na direção do movimento).
+            let age = (t.time.isValid && framePTS.isValid) ? max(CMTimeGetSeconds(CMTimeSubtract(framePTS, t.time)), 0) : 0
+            let lead = CGFloat(min(age + 0.08, 0.25))
+            let v = abs(t.velocity) > 0.03 ? t.velocity : 0          // abaixo disso é tremor da detecção
+            let center = t.center + v * lead
+            let headTop = t.headTop + v * lead
+            lock.lock(); let landscape = autoLandscape; lock.unlock()
+            let goal: CGFloat
+            if landscape {
+                // Deitado (faixa 9:16): para quem segura, o eixo é o lado a lado → cabeça no centro.
+                goal = layout.pan(placing: center, at: 0.5)
+            } else {
+                // Em pé (faixa 16:9): cabeça um pouco acima do meio e sempre com um respiro
+                // acima do cabelo (nada de cortar a testa quando o rosto está perto).
+                // Calibrado no teste: 0,42 cortava a testa; cabeça inteira a 0,45 cortava a boca.
+                let centered = layout.pan(placing: center, at: 0.48)
+                let headroom = layout.pan(placing: headTop, at: 0.03)
+                goal = min(centered, headroom)
+            }
+            // Zona de conforto com histerese: parada, a faixa só sai quando a pessoa se afasta
+            // de verdade; andando, segue até assentar e então para de vez (nada de ficar "nadando").
+            if followMoving {
+                if abs(goal - current) < 0.004 && abs(followVelocity) < 0.03 {
+                    followMoving = false
+                    followHold = current
+                }
+            } else if abs(goal - current) > 0.02 {
+                followMoving = true
+            }
+            let aim = followMoving ? goal : followHold
+            next = Self.smoothDamp(current, to: aim, velocity: &followVelocity,
+                                   smoothTime: 0.2, maxSpeed: 2.5, dt: CGFloat(dt))
+        } else {
+            // Ninguém à vista: freia suave e fica parada.
+            followVelocity *= CGFloat(exp(-dt / 0.12))
+            if abs(followVelocity) < 0.002 { followVelocity = 0; followHold = current; return }
+            next = current + followVelocity * CGFloat(dt)
+            followHold = next
+        }
+        if next <= 0 || next >= 1 { followVelocity = 0 }
+        next = min(max(next, 0), 1)
+        guard next != current else { return }
         lock.lock(); panValue = next; recordPan(next, at: framePTS); lock.unlock()
         autoPanPublishCounter += 1
         if autoPanPublishCounter % 2 == 0 {
