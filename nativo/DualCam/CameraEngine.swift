@@ -132,11 +132,9 @@ final class CameraEngine: NSObject, ObservableObject {
     @Published var pan: CGFloat = 0.5 {
         didSet {
             lock.lock()
-            // No automático, `panValue` é do dataQueue; regravar aqui devolvia a faixa
-            // para a posição de um quadro atrás (tranco).
+            panValue = pan
+            // Arrastou com o dedo: o automático espera um pouco antes de voltar a seguir.
             if !autoUpdatingPan {
-                panValue = pan
-                // Arrastou com o dedo: o automático espera um pouco antes de voltar a seguir.
                 manualPanUntil = CACurrentMediaTime() + 2.5
                 recordPan(pan, at: Self.hostNow())
             }
@@ -156,6 +154,8 @@ final class CameraEngine: NSObject, ObservableObject {
     private var lastBandY: CGFloat = 0            // dataQueue
     private var captureDrops = 0                  // dataQueue: quadros que a câmera descartou
     private var followVelocity: CGFloat = 0        // dataQueue: velocidade da faixa (pan/s)
+    private var followMoving = false              // dataQueue
+    private var followHold: CGFloat = 0.5         // dataQueue: onde a faixa assentou
 
     /// Mola criticamente amortecida (Game Programming Gems 4, o mesmo do SmoothDamp da Unity):
     /// chega ao alvo em ~`smoothTime`, sem passar dele e sem salto de velocidade.
@@ -1557,7 +1557,7 @@ final class CameraEngine: NSObject, ObservableObject {
         let autoOn = autoFrameOn && CACurrentMediaTime() > manualPanUntil
         // Automático: a faixa é calculada neste mesmo quadro. Manual: a posição do dedo no
         // instante em que este quadro foi capturado.
-        var currentPan = autoOn ? panValue : pan(at: pts)
+        let currentPan = autoOn ? panValue : pan(at: pts)
         let zebra = wantZebra
         let histo = wantHistogram
         var photo: (mode: CaptureMode, orientation: HoldOrientation)?
@@ -1589,11 +1589,7 @@ final class CameraEngine: NSObject, ObservableObject {
             }
         }
 
-        if autoOn {
-            followPerson(image, layout: layout, current: currentPan, framePTS: pts)
-            // Usa já neste quadro a posição recém-calculada (antes, a faixa saía um quadro atrasada).
-            lock.lock(); currentPan = panValue; lock.unlock()
-        }
+        if autoOn { followPerson(image, layout: layout, current: currentPan, framePTS: pts) }
 
         if let photo { capturePhoto(image, layout: layout, pan: currentPan, request: photo) }
         if (zebra || histo) && frameCounter % 6 == 0 {
@@ -1719,6 +1715,8 @@ final class CameraEngine: NSObject, ObservableObject {
         if gap {
             // Recomeço (ligou, voltou do arrasto manual, trocou de câmera): parte do repouso.
             followVelocity = 0
+            followMoving = false
+            followHold = current
         }
 
         var next: CGFloat
@@ -1726,9 +1724,8 @@ final class CameraEngine: NSObject, ObservableObject {
             // A detecção vem de um quadro um pouco anterior: prevê onde a pessoa está agora
             // e um pouquinho à frente (o "respiro" que o operador de câmera dá na direção do movimento).
             let age = (t.time.isValid && framePTS.isValid) ? max(CMTimeGetSeconds(CMTimeSubtract(framePTS, t.time)), 0) : 0
-            let lead = CGFloat(min(age + 0.03, 0.25))
-            // Desconta o tremor da detecção de forma contínua (um corte seco fazia o alvo pular).
-            let v = t.velocity > 0 ? max(t.velocity - 0.05, 0) : min(t.velocity + 0.05, 0)
+            let lead = CGFloat(min(age + 0.08, 0.25))
+            let v = abs(t.velocity) > 0.03 ? t.velocity : 0          // abaixo disso é tremor da detecção
             let center = t.center + v * lead
             let headTop = t.headTop + v * lead
             lock.lock(); let landscape = autoLandscape; lock.unlock()
@@ -1744,20 +1741,25 @@ final class CameraEngine: NSObject, ObservableObject {
                 let headroom = layout.pan(placing: headTop, at: 0.03)
                 goal = min(centered, headroom)
             }
-            // Parada, a faixa ignora o balanço miúdo. Erro pequeno: acompanha devagar (imagem firme);
-            // erro grande (movimento brusco): corre atrás. A passagem entre os dois é contínua.
-            let error = goal - current
-            let aim = current + (error > 0 ? max(error - 0.012, 0) : min(error + 0.012, 0))
-            let u = min(max((abs(aim - current) - 0.02) / 0.10, 0), 1)
-            let urgency = u * u * (3 - 2 * u)
-            let smoothTime = 1 / ((1 - urgency) / 0.45 + urgency / 0.10)
+            // Zona de conforto com histerese: parada, a faixa só sai quando a pessoa se afasta
+            // de verdade; andando, segue até assentar e então para de vez (nada de ficar "nadando").
+            if followMoving {
+                if abs(goal - current) < 0.004 && abs(followVelocity) < 0.03 {
+                    followMoving = false
+                    followHold = current
+                }
+            } else if abs(goal - current) > 0.02 {
+                followMoving = true
+            }
+            let aim = followMoving ? goal : followHold
             next = Self.smoothDamp(current, to: aim, velocity: &followVelocity,
-                                   smoothTime: smoothTime, maxSpeed: 4, dt: CGFloat(dt))
+                                   smoothTime: 0.2, maxSpeed: 2.5, dt: CGFloat(dt))
         } else {
             // Ninguém à vista: freia suave e fica parada.
             followVelocity *= CGFloat(exp(-dt / 0.12))
-            if abs(followVelocity) < 0.002 { followVelocity = 0; return }
+            if abs(followVelocity) < 0.002 { followVelocity = 0; followHold = current; return }
             next = current + followVelocity * CGFloat(dt)
+            followHold = next
         }
         if next <= 0 || next >= 1 { followVelocity = 0 }
         next = min(max(next, 0), 1)
