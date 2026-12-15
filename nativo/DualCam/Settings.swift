@@ -182,7 +182,7 @@ struct CaptureSettings: Codable, Equatable {
     var fileFormat: FileFormat = .mp4
     var formatLabels = true
     var socialGuide: SocialGuide = .off
-    /// Clipe do marcador: segundos antes e depois da marca (3 ou 5).
+    /// Clipe do marcador: segundos antes e depois da marca (3, 5 ou 10).
     var clipSeconds = 3
     var autoFrame = false
     var microphone = true

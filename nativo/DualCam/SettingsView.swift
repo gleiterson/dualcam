@@ -93,7 +93,7 @@ struct SettingsView: View {
                 Section {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Margem dos cortes")
-                        ChoiceBar(options: [3, 5], selection: $store.value.clipSeconds) { "\($0) s" }
+                        ChoiceBar(options: [3, 5, 10], selection: $store.value.clipSeconds) { "\($0) s" }
                             .accessibilityLabel("Margem dos cortes")
                     }
                 } header: {

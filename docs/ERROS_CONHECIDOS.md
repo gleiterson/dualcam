@@ -24,7 +24,7 @@ e **falha o build** se o erro voltar.
 ## Comportamentos aprovados (não mudar sem combinar)
 
 - **Cores:** amarelo = moldura, azul = faixa. Em pé, 9:16 amarelo e 16:9 azul; deitado, inverte (segue o visor). No álbum e na tesoura, a cor segue o arquivo (moldura ou faixa).
-- **Tesoura:** Antes/Depois da marca sempre visível; a margem (3 s ou 5 s, padrão 3 s, nos Ajustes) soma no lado oposto da escolha; "Dividir nas marcas" nunca usa margem; nenhum clipe com menos de 1 s.
+- **Tesoura:** Antes/Depois da marca sempre visível; a margem (3 s, 5 s ou 10 s, padrão 3 s, nos Ajustes) soma no lado oposto da escolha; "Dividir nas marcas" nunca usa margem; nenhum clipe com menos de 1 s.
 - **Vídeo com marcas** abre 2 s antes da primeira marca.
 - **Rastreio da faixa:** rosto no meio (0,48), com limite para não cortar a testa. Movimento (dez/2026, em teste): filtro 1€ na detecção e mola criticamente amortecida com tempo variável: 0,45 s perto do alvo (imagem firme), 0,10 s longe dele (movimento brusco), até 4 pan/s, zona parada de 0,012. Passo pelo tempo de captura (PTS, nunca o relógio de chegada).
 - **Faixa azul:** anda junto com o dedo (não pula para onde o dedo encostou).
