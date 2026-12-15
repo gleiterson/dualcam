@@ -132,9 +132,11 @@ final class CameraEngine: NSObject, ObservableObject {
     @Published var pan: CGFloat = 0.5 {
         didSet {
             lock.lock()
-            panValue = pan
-            // Arrastou com o dedo: o automático espera um pouco antes de voltar a seguir.
+            // No automático, `panValue` é do dataQueue; regravar aqui devolvia a faixa
+            // para a posição de um quadro atrás (tranco).
             if !autoUpdatingPan {
+                panValue = pan
+                // Arrastou com o dedo: o automático espera um pouco antes de voltar a seguir.
                 manualPanUntil = CACurrentMediaTime() + 2.5
                 recordPan(pan, at: Self.hostNow())
             }
@@ -150,9 +152,10 @@ final class CameraEngine: NSObject, ObservableObject {
     private var autoPanPublishCounter = 0
     private var autoLandscape = false         // protegido por `lock`
     private var lastFollowPTS: CMTime = .invalid  // dataQueue
+    private var bandTravel: CGFloat = 0           // dataQueue: maior passo da faixa (px/quadro), para o log
+    private var lastBandY: CGFloat = 0            // dataQueue
+    private var captureDrops = 0                  // dataQueue: quadros que a câmera descartou
     private var followVelocity: CGFloat = 0        // dataQueue: velocidade da faixa (pan/s)
-    private var followMoving = false              // dataQueue
-    private var followHold: CGFloat = 0.5         // dataQueue: onde a faixa assentou
 
     /// Mola criticamente amortecida (Game Programming Gems 4, o mesmo do SmoothDamp da Unity):
     /// chega ao alvo em ~`smoothTime`, sem passar dele e sem salto de velocidade.
@@ -1257,7 +1260,7 @@ final class CameraEngine: NSObject, ObservableObject {
             }
             do {
                 let fr = layout.frameRect(), br = layout.bandRect(pan: 0.5)
-                log("Qualidade: quadro \(Int(layout.bufferSize.width))×\(Int(layout.bufferSize.height)) • moldura real \(Int(fr.width))×\(Int(fr.height)) → \(Int(layout.storedFrameSize(s.resolution).width))×\(Int(layout.storedFrameSize(s.resolution).height)) • faixa real \(Int(br.width))×\(Int(br.height)) → \(Int(layout.storedBandSize(s.resolution).width))×\(Int(layout.storedBandSize(s.resolution).height)) • \(s.codec.rawValue) \(s.bitrate(for: layout.storedFrameSize(s.resolution)) / 1_000_000) Mbps • \(s.quality.rawValue) • \(s.stabilization.rawValue)")
+                log("Qualidade: quadro \(Int(layout.bufferSize.width))×\(Int(layout.bufferSize.height)) • moldura real \(Int(fr.width))×\(Int(fr.height)) → \(Int(layout.storedFrameSize(s.resolution).width))×\(Int(layout.storedFrameSize(s.resolution).height)) • faixa real \(Int(br.width))×\(Int(br.height)) → \(Int(layout.storedBandSize(s.resolution).width))×\(Int(layout.storedBandSize(s.resolution).height)) • \(s.codec.rawValue) \(s.bitrate(for: layout.storedFrameSize(s.resolution)) / 1_000_000) Mbps (faixa \(s.bandBitrate(for: layout.storedBandSize(s.resolution)) / 1_000_000)) • \(s.quality.rawValue) • \(s.stabilization.rawValue)")
                 if plan.recordFrame {
                     let size = layout.storedFrameSize(s.resolution)
                     self.writerFrame = try TrackWriter(
@@ -1273,7 +1276,7 @@ final class CameraEngine: NSObject, ObservableObject {
                         name: plan.frameIsVertical ? "16:9" : "9:16",
                         url: fileName(vertical: !plan.frameIsVertical),
                         storedSize: size,
-                        codec: s.codec, bitrate: s.bitrate(for: size), frameRate: s.fps,
+                        codec: s.codec, bitrate: s.bandBitrate(for: size), frameRate: s.fps,
                         transform: transform, audioSettings: audioSettings, fileType: s.fileFormat.fileType)
                 }
             } catch {
@@ -1391,7 +1394,7 @@ final class CameraEngine: NSObject, ObservableObject {
             for t in writers {
                 if t.writer.status == .completed {
                     let bytes = (try? FileManager.default.attributesOfItem(atPath: t.url.path)[.size] as? Int) ?? 0
-                    log("\(t.name): OK • \(t.appendedFrames) quadros • \(t.droppedFrames) perdidos • \(bytes / 1_000_000) MB")
+                    log("\(t.name): OK • \(t.appendedFrames) quadros • \(t.droppedFrames) perdidos • \(bytes / 1_000_000) MB • \(String(format: "%.1f", Double(bytes) * 8 * Double(settings.fps) / Double(max(t.appendedFrames, 1)) / 1_000_000)) Mbps reais")
                     items.append(ReviewItem(url: t.url, isVideo: true, format: t.name))
                 } else {
                     log("\(t.name): FALHOU • \(t.writer.error?.localizedDescription ?? "sem detalhe")")
@@ -1497,7 +1500,7 @@ final class CameraEngine: NSObject, ObservableObject {
         let layout = CropLayout(bufferSize: bufferSize)
         var bitsPerSecond = 0
         if settings.mode.recordsVertical { bitsPerSecond += settings.bitrate(for: layout.storedFrameSize(settings.resolution)) }
-        if settings.mode.recordsHorizontal { bitsPerSecond += settings.bitrate(for: layout.storedBandSize(settings.resolution)) }
+        if settings.mode.recordsHorizontal { bitsPerSecond += settings.bandBitrate(for: layout.storedBandSize(settings.resolution)) }
         guard bitsPerSecond > 0 else { return nil }
         let bytesPerMinute = Double(bitsPerSecond) / 8 * 60 * 1.05
         return Int(Double(free) / bytesPerMinute)
@@ -1547,7 +1550,7 @@ final class CameraEngine: NSObject, ObservableObject {
         let autoOn = autoFrameOn && CACurrentMediaTime() > manualPanUntil
         // Automático: a faixa é calculada neste mesmo quadro. Manual: a posição do dedo no
         // instante em que este quadro foi capturado.
-        let currentPan = autoOn ? panValue : pan(at: pts)
+        var currentPan = autoOn ? panValue : pan(at: pts)
         let zebra = wantZebra
         let histo = wantHistogram
         var photo: (mode: CaptureMode, orientation: HoldOrientation)?
@@ -1579,7 +1582,11 @@ final class CameraEngine: NSObject, ObservableObject {
             }
         }
 
-        if autoOn { followPerson(image, layout: layout, current: currentPan, framePTS: pts) }
+        if autoOn {
+            followPerson(image, layout: layout, current: currentPan, framePTS: pts)
+            // Usa já neste quadro a posição recém-calculada (antes, a faixa saía um quadro atrasada).
+            lock.lock(); currentPan = panValue; lock.unlock()
+        }
 
         if let photo { capturePhoto(image, layout: layout, pan: currentPan, request: photo) }
         if (zebra || histo) && frameCounter % 6 == 0 {
@@ -1612,6 +1619,9 @@ final class CameraEngine: NSObject, ObservableObject {
             writers.forEach { $0.writer.startSession(atSourceTime: pts) }
             startTime = pts
             writingStarted = true
+            captureDrops = 0
+            bandTravel = 0
+            lastBandY = layout.videoBandRect(pan: currentPan).minY
             // Áudio já recebido desde o instante deste quadro entra no arquivo.
             audioPending = audioBacklog.filter { CMTimeCompare(CMSampleBufferGetPresentationTimeStamp($0), pts) >= 0 }
             audioBacklog = []
@@ -1623,7 +1633,9 @@ final class CameraEngine: NSObject, ObservableObject {
         }
 
         if let f = writerFrame { render(image, crop: layout.frameRect(), into: f, at: pts, mirror: plan.mirror) }
-        let band = layout.bandRect(pan: currentPan)
+        let band = layout.videoBandRect(pan: currentPan)
+        bandTravel = max(bandTravel, abs(band.minY - lastBandY))
+        lastBandY = band.minY
         if let b = writerBand { render(image, crop: band, into: b, at: pts, mirror: plan.mirror) }
 
         let second = Int(CMTimeGetSeconds(CMTimeSubtract(pts, startTime)))
@@ -1631,6 +1643,16 @@ final class CameraEngine: NSObject, ObservableObject {
             lastLoggedSecond = second
             let dropped = writers.reduce(0) { $0 + $1.droppedFrames }
             DispatchQueue.main.async { self.droppedFrames = dropped }
+            if second % 2 == 0 {
+                // Diagnóstico de qualidade: obturador lento = borrão de movimento.
+                let travel = Int(bandTravel), lost = captureDrops
+                bandTravel = 0
+                sessionQueue.async {
+                    guard let camera = self.device else { return }
+                    let shutter = CMTimeGetSeconds(camera.exposureDuration)
+                    log("Imagem \(second)s: obturador 1/\(Int((1 / max(shutter, 0.00001)).rounded())) • ISO \(Int(camera.iso)) • faixa até \(travel) px/quadro • câmera descartou \(lost)")
+                }
+            }
             if second % 10 == 0 {
                 log("Gravando \(second)s • perdidos \(writers.map { "\($0.name)=\($0.droppedFrames)" }.joined(separator: " ")) • \(thermalText())")
             }
@@ -1654,7 +1676,7 @@ final class CameraEngine: NSObject, ObservableObject {
         let sx = track.storedSize.width / ciRect.width
         let sy = track.storedSize.height / ciRect.height
         var cropped = image
-            .cropped(to: ciRect)
+            .clampedToExtent()      // recorte com fração de pixel sem borda escura; `bounds` corta no fim
             .transformed(by: CGAffineTransform(translationX: -ciRect.minX, y: -ciRect.minY))
             .transformed(by: CGAffineTransform(scaleX: sx, y: sy))
         if mirror {
@@ -1690,8 +1712,6 @@ final class CameraEngine: NSObject, ObservableObject {
         if gap {
             // Recomeço (ligou, voltou do arrasto manual, trocou de câmera): parte do repouso.
             followVelocity = 0
-            followMoving = false
-            followHold = current
         }
 
         var next: CGFloat
@@ -1699,8 +1719,9 @@ final class CameraEngine: NSObject, ObservableObject {
             // A detecção vem de um quadro um pouco anterior: prevê onde a pessoa está agora
             // e um pouquinho à frente (o "respiro" que o operador de câmera dá na direção do movimento).
             let age = (t.time.isValid && framePTS.isValid) ? max(CMTimeGetSeconds(CMTimeSubtract(framePTS, t.time)), 0) : 0
-            let lead = CGFloat(min(age + 0.08, 0.25))
-            let v = abs(t.velocity) > 0.03 ? t.velocity : 0          // abaixo disso é tremor da detecção
+            let lead = CGFloat(min(age + 0.03, 0.25))
+            // Desconta o tremor da detecção de forma contínua (um corte seco fazia o alvo pular).
+            let v = t.velocity > 0 ? max(t.velocity - 0.05, 0) : min(t.velocity + 0.05, 0)
             let center = t.center + v * lead
             let headTop = t.headTop + v * lead
             lock.lock(); let landscape = autoLandscape; lock.unlock()
@@ -1716,25 +1737,20 @@ final class CameraEngine: NSObject, ObservableObject {
                 let headroom = layout.pan(placing: headTop, at: 0.03)
                 goal = min(centered, headroom)
             }
-            // Zona de conforto com histerese: parada, a faixa só sai quando a pessoa se afasta
-            // de verdade; andando, segue até assentar e então para de vez (nada de ficar "nadando").
-            if followMoving {
-                if abs(goal - current) < 0.004 && abs(followVelocity) < 0.03 {
-                    followMoving = false
-                    followHold = current
-                }
-            } else if abs(goal - current) > 0.02 {
-                followMoving = true
-            }
-            let aim = followMoving ? goal : followHold
+            // Parada, a faixa ignora o balanço miúdo. Erro pequeno: acompanha devagar (imagem firme);
+            // erro grande (movimento brusco): corre atrás. A passagem entre os dois é contínua.
+            let error = goal - current
+            let aim = current + (error > 0 ? max(error - 0.012, 0) : min(error + 0.012, 0))
+            let u = min(max((abs(aim - current) - 0.02) / 0.10, 0), 1)
+            let urgency = u * u * (3 - 2 * u)
+            let smoothTime = 1 / ((1 - urgency) / 0.45 + urgency / 0.10)
             next = Self.smoothDamp(current, to: aim, velocity: &followVelocity,
-                                   smoothTime: 0.2, maxSpeed: 2.5, dt: CGFloat(dt))
+                                   smoothTime: smoothTime, maxSpeed: 4, dt: CGFloat(dt))
         } else {
             // Ninguém à vista: freia suave e fica parada.
             followVelocity *= CGFloat(exp(-dt / 0.12))
-            if abs(followVelocity) < 0.002 { followVelocity = 0; followHold = current; return }
+            if abs(followVelocity) < 0.002 { followVelocity = 0; return }
             next = current + followVelocity * CGFloat(dt)
-            followHold = next
         }
         if next <= 0 || next >= 1 { followVelocity = 0 }
         next = min(max(next, 0), 1)
@@ -1903,5 +1919,10 @@ extension CameraEngine: AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureA
         } else if output === audioOutput {
             handleAudio(sampleBuffer, connection: connection)
         }
+    }
+
+    /// A câmera descartou um quadro (o processamento não deu conta): vira salto no movimento.
+    func captureOutput(_ output: AVCaptureOutput, didDrop sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        if output === videoOutput { captureDrops += 1 }
     }
 }

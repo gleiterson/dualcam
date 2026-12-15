@@ -16,5 +16,11 @@ if grep -n "@ObservedObject var engine\|@StateObject var engine" DualCam/Setting
   falhou=1
 fi
 
+# E10: o vídeo da faixa precisa do recorte com fração de pixel (o arredondado treme em movimento).
+if ! grep -q "let band = layout.videoBandRect" DualCam/CameraEngine.swift; then
+  echo "::error::E10 — o vídeo da faixa deve usar videoBandRect (docs/ERROS_CONHECIDOS.md)."
+  falhou=1
+fi
+
 [ $falhou -eq 0 ] && echo "Regras do projeto: OK"
 exit $falhou

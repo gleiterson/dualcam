@@ -47,6 +47,14 @@ struct CropLayout {
                       width: s.width, height: s.height)
     }
 
+    /// Faixa para o VÍDEO: mesma geometria, mas com a altura exata (fração de pixel).
+    /// `bandRect` arredonda de 2 em 2 px; com a faixa em movimento isso virava tremor e perda de nitidez.
+    func videoBandRect(pan: CGFloat) -> CGRect {
+        var r = bandRect(pan: 0)
+        r.origin.y = (bufferSize.height - r.height) * min(max(pan, 0), 1)
+        return r
+    }
+
     /// Retângulo do buffer em coordenadas normalizadas (0...1) da tela.
     func displayRect(for r: CGRect) -> CGRect {
         let W = bufferSize.width, H = bufferSize.height

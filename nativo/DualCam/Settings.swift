@@ -233,11 +233,16 @@ struct CaptureSettings: Codable, Equatable {
         return Int(min(max(base * pixels * fpsFactor * quality.factor, 3_000_000), 160_000_000))
     }
 
+    /// A faixa inteira se move (segue a pessoa) e é vista mais ampliada: recebe 1,8× mais bits.
+    func bandBitrate(for size: CGSize) -> Int {
+        min(Int(Double(bitrate(for: size)) * 1.8), 160_000_000)
+    }
+
     /// Megabytes por minuto somando os arquivos que este modo grava.
     func megabytesPerMinute(frame: CGSize, band: CGSize) -> Int {
         var bits = 0
         if mode.recordsVertical { bits += bitrate(for: frame) }
-        if mode.recordsHorizontal { bits += bitrate(for: band) }
+        if mode.recordsHorizontal { bits += bandBitrate(for: band) }
         return Int(Double(bits) / 8 * 60 * 1.05 / 1_000_000)
     }
 
