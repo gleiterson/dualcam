@@ -149,6 +149,8 @@ final class CameraEngine: NSObject, ObservableObject {
     private var autoUpdatingPan = false      // main: a mudança de `pan` veio do automático
     private var autoPanPublishCounter = 0
     private var autoLandscape = false         // protegido por `lock`
+    private var autoHold: HoldOrientation = .portrait   // protegido por `lock`
+    private var lastTrackLog: CFTimeInterval = 0        // dataQueue
     private var lastFollowPTS: CMTime = .invalid  // dataQueue
     private var bandTravel: CGFloat = 0           // dataQueue: maior passo da faixa (px/quadro), para o log
     private var lastBandY: CGFloat = 0            // dataQueue
@@ -178,8 +180,8 @@ final class CameraEngine: NSObject, ObservableObject {
     }
 
     /// Liga/desliga o enquadramento automático (só quando a faixa está sendo usada e destravada).
-    func setAutoFrame(_ on: Bool, landscape: Bool = false) {
-        lock.lock(); let was = autoFrameOn; autoFrameOn = on; autoLandscape = landscape; lock.unlock()
+    func setAutoFrame(_ on: Bool, orientation: HoldOrientation) {
+        lock.lock(); let was = autoFrameOn; autoFrameOn = on; autoLandscape = orientation.isLandscape; autoHold = orientation; lock.unlock()
         if on != was {
             autoFramer.reset()
             log("Enquadramento automático: \(on ? "ligado" : "desligado")")
@@ -1702,7 +1704,14 @@ final class CameraEngine: NSObject, ObservableObject {
     /// Câmera virtual com mola criticamente amortecida (como as câmeras de jogo e os gimbals):
     /// a velocidade nunca dá salto, então o movimento entra e sai sem tranco.
     private func followPerson(_ image: CIImage, layout: CropLayout, current: CGFloat, framePTS: CMTime) {
-        autoFramer.submit(image, at: framePTS)
+        lock.lock(); let hold = autoHold; let front = positionShared == .front; lock.unlock()
+        let upright: CGImagePropertyOrientation = hold.isLandscape ? .init(clockwise: hold.fileAngle(front: front)) : .up
+        autoFramer.submit(image, at: framePTS, orientation: upright)
+        let clock = CACurrentMediaTime()
+        if clock - lastTrackLog > 3 {
+            lastTrackLog = clock
+            log("Rastreio: \(autoFramer.takeSummary()) • faixa \(String(format: "%.2f", Double(current))) • \(hold.name) • \(front ? "frontal" : "traseira")")
+        }
         // Passo pelo tempo de captura: é ele que vira o tempo do vídeo. O relógio de chegada
         // oscila (a estabilização entrega em rajadas) e deixava o movimento irregular no arquivo.
         var dt = 1.0 / 30

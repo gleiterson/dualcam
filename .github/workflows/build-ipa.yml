@@ -28,6 +28,11 @@ jobs:
       - name: Versão do Xcode
         run: xcodebuild -version
 
+      - name: Teste do rastreio (detector real da Apple; se falhar, não gera IPA)
+        run: |
+          swiftc -O DualCam/AutoFrame.swift testes/main.swift -o /tmp/teste-rastreio
+          /tmp/teste-rastreio testes/pessoa.jpg
+
       - name: Instalar XcodeGen
         run: brew install xcodegen
 

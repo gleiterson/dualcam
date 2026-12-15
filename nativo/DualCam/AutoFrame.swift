@@ -53,7 +53,9 @@ final class AutoFramer {
     private var bodyOffset: (center: CGFloat, headTop: CGFloat) = (0, 0)
 
     /// Manda um quadro para análise (no máximo ~20 por segundo, um por vez).
-    func submit(_ image: CIImage, at pts: CMTime) {
+    /// `orientation`: como girar o quadro (sempre em pé) para a pessoa ficar de pé. Deitado, sem isso,
+    /// o Vision recebe a pessoa de lado e perde ou erra o rosto. Em pé é `.up`: nada muda.
+    func submit(_ image: CIImage, at pts: CMTime, orientation: CGImagePropertyOrientation = .up) {
         let now = CACurrentMediaTime()
         lock.lock()
         let skip = busy || now - lastRun < 0.05
@@ -68,27 +70,36 @@ final class AutoFramer {
             let faces = VNDetectFaceRectanglesRequest()
             let bodies = VNDetectHumanRectanglesRequest()
             bodies.upperBodyOnly = true
-            let handler = VNImageRequestHandler(ciImage: small, options: [:])
-            do { try handler.perform([faces, bodies]) } catch { return }
+            let handler = VNImageRequestHandler(ciImage: small, orientation: orientation, options: [:])
+            do { try handler.perform([faces, bodies]) } catch {
+                self.count(face: false, body: false, error: error)
+                return
+            }
+            let sideways = orientation == .right || orientation == .left
             let previous = self.centerFilter.value.map { CGFloat($0) }
-            let bodyBoxes = bodies.results?.map(\.boundingBox) ?? []
+            let faceBoxes = (faces.results ?? []).map { Self.toPortrait($0.boundingBox, from: orientation) }
+            let bodyBoxes = (bodies.results ?? []).map { Self.toPortrait($0.boundingBox, from: orientation) }
+            self.count(face: !faceBoxes.isEmpty, body: !bodyBoxes.isEmpty, error: nil)
 
             // 1º: o rosto (mais preciso). 2º: a parte de cima do corpo (pessoa de costas ou longe).
             // O retângulo do rosto do Vision vai das sobrancelhas ao queixo: a testa e o cabelo
             // ficam acima dele.
             var raw: (center: CGFloat, headTop: CGFloat)?
-            if let face = Self.best(faces.results?.map(\.boundingBox) ?? [], near: previous) {
+            if let face = Self.best(faceBoxes, near: previous) {
                 let top = 1 - face.maxY, bottom = 1 - face.minY
                 let f = (center: (top + bottom) / 2, headTop: top - face.height * 0.3)
                 raw = f
                 // Corpo da mesma pessoa: aprende a diferença para usar quando o rosto sumir.
-                if let body = bodyBoxes.first(where: { $0.minX <= face.midX && face.midX <= $0.maxX && $0.maxY >= face.midY }) {
-                    let b = Self.bodyEstimate(body)
+                if let body = bodyBoxes.first(where: {
+                    sideways ? $0.contains(CGPoint(x: face.midX, y: face.midY))
+                             : $0.minX <= face.midX && face.midX <= $0.maxX && $0.maxY >= face.midY
+                }) {
+                    let b = Self.bodyEstimate(body, sideways: sideways)
                     self.bodyOffset.center += (f.center - b.center - self.bodyOffset.center) * 0.2
                     self.bodyOffset.headTop += (f.headTop - b.headTop - self.bodyOffset.headTop) * 0.2
                 }
             } else if let body = Self.best(bodyBoxes, near: previous) {
-                let b = Self.bodyEstimate(body)
+                let b = Self.bodyEstimate(body, sideways: sideways)
                 raw = (b.center + self.bodyOffset.center, b.headTop + self.bodyOffset.headTop)
             }
             guard let raw else { return }
@@ -113,8 +124,40 @@ final class AutoFramer {
         }
     }
 
+    /// Caixa do Vision (na imagem já de pé) → a mesma caixa no quadro em pé do app.
+    static func toPortrait(_ r: CGRect, from orientation: CGImagePropertyOrientation) -> CGRect {
+        switch orientation {
+        case .right: return CGRect(x: 1 - r.maxY, y: r.minX, width: r.height, height: r.width)
+        case .left: return CGRect(x: r.minY, y: 1 - r.maxX, width: r.height, height: r.width)
+        default: return r
+        }
+    }
+
+    // Contagem para o registro (Ajustes › Reportar problema); protegida por `lock`.
+    private var tries = 0, faceHits = 0, bodyHits = 0
+    private var lastError: String?
+
+    private func count(face: Bool, body: Bool, error: Error?) {
+        lock.lock()
+        tries += 1
+        if face { faceHits += 1 } else if body { bodyHits += 1 }
+        if let error { lastError = error.localizedDescription }
+        lock.unlock()
+    }
+
+    /// Resumo desde a última chamada: diz se o problema é não achar a pessoa ou não mover a faixa.
+    func takeSummary() -> String {
+        lock.lock(); defer { lock.unlock() }
+        let center = target.map { String(format: "%.2f", Double($0.center)) } ?? "nenhum"
+        let text = "\(tries) análises • rosto \(faceHits) • só corpo \(bodyHits) • alvo \(center)" + (lastError.map { " • ERRO \($0)" } ?? "")
+        tries = 0; faceHits = 0; bodyHits = 0; lastError = nil
+        return text
+    }
+
     /// Estimativa do rosto pela caixa da parte de cima do corpo.
-    private static func bodyEstimate(_ body: CGRect) -> (center: CGFloat, headTop: CGFloat) {
+    /// Deitado, o eixo que interessa é o lado a lado: o meio do corpo já é o meio da pessoa.
+    private static func bodyEstimate(_ body: CGRect, sideways: Bool) -> (center: CGFloat, headTop: CGFloat) {
+        if sideways { return (1 - body.midY, 1 - body.maxY) }
         let headTop = 1 - body.maxY
         return (headTop + body.height * 0.15, headTop)
     }

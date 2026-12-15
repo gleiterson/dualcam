@@ -99,10 +99,10 @@ struct ContentView: View {
         .onChange(of: engine.bufferSize) { _, _ in updateMinutes() }
         .onChange(of: engine.wantsReview) { _, _ in askReviewIfReady() }
         .onChange(of: autoFrameActive, initial: true) { _, on in
-            engine.setAutoFrame(on, landscape: cropOrientation.isLandscape)
+            engine.setAutoFrame(on, orientation: cropOrientation)
         }
-        .onChange(of: cropOrientation.isLandscape) { _, landscape in
-            engine.setAutoFrame(autoFrameActive, landscape: landscape)
+        .onChange(of: cropOrientation) { _, orientation in
+            engine.setAutoFrame(autoFrameActive, orientation: orientation)
         }
         .onChange(of: engine.review == nil) { _, _ in askReviewIfReady() }
         .onChange(of: engine.isRecording) { _, recording in
