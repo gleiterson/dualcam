@@ -58,5 +58,19 @@ for x in [0.25, 0.5, 0.75] {
         print("      antes da correção, deitado \(n) a \(x): esperado \(String(format: "%.2f", e)) obtido \(got.map { String(format: "%.2f", $0) } ?? "nada") (\(info))")
     }
 }
+// Movimento da faixa: vai direto para o alvo, sem andar para o lado contrário nem passar dele.
+for goal in [0.1, 0.9] as [CGFloat] {
+    var follower = BandFollower()
+    var pan: CGFloat = 0.5
+    var wrongWay = false
+    for i in 0..<45 {
+        let next = follower.step(pan, goal: goal, at: CMTime(value: CMTimeValue(i), timescale: 30))
+        if (next - pan) * (goal - 0.5) < 0 { wrongWay = true }
+        pan = next
+    }
+    let ok = !wrongWay && abs(pan - goal) < 0.01
+    if !ok { failures += 1 }
+    print("\(ok ? "OK   " : "FALHA") faixa de 0.50 para \(goal): chegou a \(String(format: "%.3f", Double(pan))) • sentido contrário: \(wrongWay ? "sim" : "não")")
+}
 print(failures == 0 ? "Rastreio: OK" : "::error::Rastreio: \(failures) falha(s)")
 exit(failures == 0 ? 0 : 1)

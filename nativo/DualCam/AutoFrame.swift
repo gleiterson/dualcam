@@ -32,6 +32,78 @@ struct OneEuroFilter {
     mutating func reset() { value = nil; speed = 0 }
 }
 
+/// Câmera virtual que leva a faixa até o alvo, com mola criticamente amortecida.
+/// Valores aprovados no aparelho (versão a5ca36e): não mudar junto com outra correção.
+struct BandFollower {
+    private var lastPTS: CMTime = .invalid
+    private var velocity: CGFloat = 0        // pan/s
+    private var moving = false
+    private var hold: CGFloat = 0.5          // onde a faixa assentou
+
+    /// Próxima posição da faixa. `goal` nil = ninguém à vista.
+    mutating func step(_ current: CGFloat, goal: CGFloat?, at pts: CMTime) -> CGFloat {
+        // Passo pelo tempo de captura: é ele que vira o tempo do vídeo. O relógio de chegada
+        // oscila (a estabilização entrega em rajadas) e deixava o movimento irregular no arquivo.
+        var dt = 1.0 / 30
+        var gap = false
+        if lastPTS.isValid, pts.isValid {
+            let d = CMTimeGetSeconds(CMTimeSubtract(pts, lastPTS))
+            if d > 0.25 || d <= 0 { gap = true } else { dt = d }
+        } else { gap = true }
+        lastPTS = pts
+        if gap {
+            // Recomeço (ligou, voltou do arrasto manual, trocou de câmera): parte do repouso.
+            velocity = 0
+            moving = false
+            hold = current
+        }
+
+        var next: CGFloat
+        if let goal {
+            // Zona de conforto com histerese: parada, a faixa só sai quando a pessoa se afasta
+            // de verdade; andando, segue até assentar e então para de vez (nada de ficar "nadando").
+            if moving {
+                if abs(goal - current) < 0.004 && abs(velocity) < 0.03 {
+                    moving = false
+                    hold = current
+                }
+            } else if abs(goal - current) > 0.02 {
+                moving = true
+            }
+            next = Self.smoothDamp(current, to: moving ? goal : hold, velocity: &velocity,
+                                   smoothTime: 0.2, maxSpeed: 2.5, dt: CGFloat(dt))
+        } else {
+            // Ninguém à vista: freia suave e fica parada.
+            velocity *= CGFloat(exp(-dt / 0.12))
+            if abs(velocity) < 0.002 { velocity = 0; hold = current; return current }
+            next = current + velocity * CGFloat(dt)
+            hold = next
+        }
+        if next <= 0 || next >= 1 { velocity = 0 }
+        return min(max(next, 0), 1)
+    }
+
+    /// Mola criticamente amortecida (Game Programming Gems 4, o mesmo do SmoothDamp da Unity):
+    /// chega ao alvo em ~`smoothTime`, sem passar dele e sem salto de velocidade.
+    private static func smoothDamp(_ current: CGFloat, to target: CGFloat, velocity: inout CGFloat,
+                                   smoothTime: CGFloat, maxSpeed: CGFloat, dt: CGFloat) -> CGFloat {
+        let omega = 2 / max(smoothTime, 0.0001)
+        let x = omega * dt
+        let decay = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x)
+        let maxChange = maxSpeed * smoothTime
+        let change = min(max(current - target, -maxChange), maxChange)
+        let goal = current - change
+        let temp = (velocity + omega * change) * dt
+        velocity = (velocity - omega * temp) * decay
+        var out = goal + (change + temp) * decay
+        if (target - current > 0) == (out > target) {   // não passa do alvo
+            out = target
+            velocity = 0
+        }
+        return out
+    }
+}
+
 /// Enquadramento automático: acha a pessoa no quadro e diz para onde a faixa deve ir.
 /// Tudo no aparelho (Vision), sem enviar nada para fora.
 final class AutoFramer {

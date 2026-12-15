@@ -132,9 +132,11 @@ final class CameraEngine: NSObject, ObservableObject {
     @Published var pan: CGFloat = 0.5 {
         didSet {
             lock.lock()
-            panValue = pan
+            // Com a guia ao vivo, o automático do visor não mexe na posição usada no vídeo.
+            if !autoUpdatingPan || !liveGuide { panValue = pan }
             // Arrastou com o dedo: o automático espera um pouco antes de voltar a seguir.
             if !autoUpdatingPan {
+                livePan = pan
                 manualPanUntil = CACurrentMediaTime() + 2.5
                 recordPan(pan, at: Self.hostNow())
             }
@@ -151,39 +153,41 @@ final class CameraEngine: NSObject, ObservableObject {
     private var autoLandscape = false         // protegido por `lock`
     private var autoHold: HoldOrientation = .portrait   // protegido por `lock`
     private var lastTrackLog: CFTimeInterval = 0        // dataQueue
-    private var lastFollowPTS: CMTime = .invalid  // dataQueue
     private var bandTravel: CGFloat = 0           // dataQueue: maior passo da faixa (px/quadro), para o log
     private var lastBandY: CGFloat = 0            // dataQueue
     private var captureDrops = 0                  // dataQueue: quadros que a câmera descartou
-    private var followVelocity: CGFloat = 0        // dataQueue: velocidade da faixa (pan/s)
-    private var followMoving = false              // dataQueue
-    private var followHold: CGFloat = 0.5         // dataQueue: onde a faixa assentou
+    private var follower = BandFollower()         // dataQueue: faixa do vídeo
 
-    /// Mola criticamente amortecida (Game Programming Gems 4, o mesmo do SmoothDamp da Unity):
-    /// chega ao alvo em ~`smoothTime`, sem passar dele e sem salto de velocidade.
-    private static func smoothDamp(_ current: CGFloat, to target: CGFloat, velocity: inout CGFloat,
-                                   smoothTime: CGFloat, maxSpeed: CGFloat, dt: CGFloat) -> CGFloat {
-        let omega = 2 / max(smoothTime, 0.0001)
-        let x = omega * dt
-        let decay = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x)
-        let maxChange = maxSpeed * smoothTime
-        let change = min(max(current - target, -maxChange), maxChange)
-        let goal = current - change
-        let temp = (velocity + omega * change) * dt
-        velocity = (velocity - omega * temp) * decay
-        var out = goal + (change + temp) * decay
-        if (target - current > 0) == (out > target) {   // não passa do alvo
-            out = target
-            velocity = 0
-        }
-        return out
-    }
+    // Guia do visor ao vivo. Com Cinemática/Cinemática+, os quadros do vídeo chegam até ~2 s atrasados
+    // e a guia calculada neles andava atrasada no visor. Uma segunda saída, sem estabilização, serve
+    // só para a guia; o vídeo continua com o rastreio feito nos próprios quadros dele.
+    private let liveOutput = AVCaptureVideoDataOutput()
+    private let liveQueue = DispatchQueue(label: "dualcam.live", qos: .userInitiated)
+    private let liveFramer = AutoFramer()
+    private var liveFollower = BandFollower()     // liveQueue
+    private var lastLiveLog: CFTimeInterval = 0   // liveQueue
+    private var livePublishCounter = 0            // liveQueue
+    private var liveGuide = false                 // protegido por `lock`
+    private var livePan: CGFloat = 0.5            // protegido por `lock`
 
     /// Liga/desliga o enquadramento automático (só quando a faixa está sendo usada e destravada).
     func setAutoFrame(_ on: Bool, orientation: HoldOrientation) {
-        lock.lock(); let was = autoFrameOn; autoFrameOn = on; autoLandscape = orientation.isLandscape; autoHold = orientation; lock.unlock()
+        lock.lock()
+        let was = autoFrameOn
+        autoFrameOn = on; autoLandscape = orientation.isLandscape; autoHold = orientation
+        if liveGuide, on != was {
+            if on {
+                livePan = panValue
+            } else {
+                // Desligou: a faixa do vídeo fica onde a guia está no visor.
+                panValue = livePan
+                recordPan(livePan, at: Self.hostNow())
+            }
+        }
+        lock.unlock()
         if on != was {
             autoFramer.reset()
+            liveFramer.reset()
             log("Enquadramento automático: \(on ? "ligado" : "desligado")")
         }
     }
@@ -414,6 +418,17 @@ final class CameraEngine: NSObject, ObservableObject {
         videoOutput.alwaysDiscardsLateVideoFrames = true
         videoOutput.setSampleBufferDelegate(self, queue: dataQueue)
         if session.canAddOutput(videoOutput) { session.addOutput(videoOutput) } else { log("ERRO: saída de vídeo") }
+        liveOutput.videoSettings = [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
+        ]
+        liveOutput.alwaysDiscardsLateVideoFrames = true
+        // Quadros pequenos (tamanho do visor): bastam para achar o rosto.
+        if let problem = ObjCCatch.run({
+            self.liveOutput.automaticallyConfiguresOutputBufferDimensions = false
+            self.liveOutput.deliversPreviewSizedOutputBuffers = true
+        }) { log("Aviso (guia ao vivo, tamanho): \(problem)") }
+        liveOutput.setSampleBufferDelegate(self, queue: liveQueue)
+        if session.canAddOutput(liveOutput) { session.addOutput(liveOutput) } else { log("Guia ao vivo: segunda saída não aceita") }
         audioOutput.setSampleBufferDelegate(self, queue: dataQueue)
         if session.canAddOutput(audioOutput) { session.addOutput(audioOutput) }
         if session.canSetSessionPreset(.inputPriority) { session.sessionPreset = .inputPriority }
@@ -480,7 +495,7 @@ final class CameraEngine: NSObject, ObservableObject {
         }
 
         for (name, step) in [("formato", self.applyFormat), ("estabilização", self.applyStabilization),
-                             ("orientação", self.applyOutputOrientation)] as [(String, () -> Void)] {
+                             ("orientação", self.applyOutputOrientation), ("guia ao vivo", self.applyLiveGuide)] as [(String, () -> Void)] {
             if let problem = ObjCCatch.run(step) { log("Aviso (\(name)): \(problem)") }
         }
         session.commitConfiguration()
@@ -604,9 +619,32 @@ final class CameraEngine: NSObject, ObservableObject {
         log("Estabilização: \(config.stabilization.rawValue)")
     }
 
+    /// Liga a guia ao vivo só quando a estabilização atrasa os quadros do vídeo.
+    /// Se não der para usar, a guia volta a sair dos quadros do vídeo (como em Padrão).
+    private func applyLiveGuide() {
+        var on = false
+        if let connection = liveOutput.connection(with: .video) {
+            let mode = videoOutput.connection(with: .video)?.preferredVideoStabilizationMode ?? .off
+            on = mode == .cinematic || mode == .cinematicExtended
+            if connection.isVideoStabilizationSupported { connection.preferredVideoStabilizationMode = .off }
+            connection.isEnabled = on
+        }
+        lock.lock()
+        if on, !liveGuide { livePan = panValue }
+        liveGuide = on
+        lock.unlock()
+        liveFramer.reset()
+        log("Guia ao vivo: \(on ? "ligada" : "desligada")")
+    }
+
     /// Quadros sempre em pé e sem espelho; a rotação final de cada arquivo vai nos metadados.
     private func applyOutputOrientation() {
-        guard let connection = videoOutput.connection(with: .video) else { return }
+        orient(liveOutput.connection(with: .video))
+        orient(videoOutput.connection(with: .video))
+    }
+
+    private func orient(_ connection: AVCaptureConnection?) {
+        guard let connection else { return }
         let angle = portraitAngle
         if connection.isVideoRotationAngleSupported(angle) {
             connection.videoRotationAngle = angle
@@ -1712,68 +1750,11 @@ final class CameraEngine: NSObject, ObservableObject {
             lastTrackLog = clock
             log("Rastreio: \(autoFramer.takeSummary()) • faixa \(String(format: "%.2f", Double(current))) • \(hold.name) • \(front ? "frontal" : "traseira")")
         }
-        // Passo pelo tempo de captura: é ele que vira o tempo do vídeo. O relógio de chegada
-        // oscila (a estabilização entrega em rajadas) e deixava o movimento irregular no arquivo.
-        var dt = 1.0 / 30
-        var gap = false
-        if lastFollowPTS.isValid, framePTS.isValid {
-            let d = CMTimeGetSeconds(CMTimeSubtract(framePTS, lastFollowPTS))
-            if d > 0.25 || d <= 0 { gap = true } else { dt = d }
-        } else { gap = true }
-        lastFollowPTS = framePTS
-        if gap {
-            // Recomeço (ligou, voltou do arrasto manual, trocou de câmera): parte do repouso.
-            followVelocity = 0
-            followMoving = false
-            followHold = current
-        }
-
-        var next: CGFloat
-        if let t = autoFramer.currentTarget(at: framePTS) {
-            // A detecção vem de um quadro um pouco anterior: prevê onde a pessoa está agora
-            // e um pouquinho à frente (o "respiro" que o operador de câmera dá na direção do movimento).
-            let age = (t.time.isValid && framePTS.isValid) ? max(CMTimeGetSeconds(CMTimeSubtract(framePTS, t.time)), 0) : 0
-            let lead = CGFloat(min(age + 0.08, 0.25))
-            let v = abs(t.velocity) > 0.03 ? t.velocity : 0          // abaixo disso é tremor da detecção
-            let center = t.center + v * lead
-            let headTop = t.headTop + v * lead
-            lock.lock(); let landscape = autoLandscape; lock.unlock()
-            let goal: CGFloat
-            if landscape {
-                // Deitado (faixa 9:16): para quem segura, o eixo é o lado a lado → cabeça no centro.
-                goal = layout.pan(placing: center, at: 0.5)
-            } else {
-                // Em pé (faixa 16:9): cabeça um pouco acima do meio e sempre com um respiro
-                // acima do cabelo (nada de cortar a testa quando o rosto está perto).
-                // Calibrado no teste: 0,42 cortava a testa; cabeça inteira a 0,45 cortava a boca.
-                let centered = layout.pan(placing: center, at: 0.48)
-                let headroom = layout.pan(placing: headTop, at: 0.03)
-                goal = min(centered, headroom)
-            }
-            // Zona de conforto com histerese: parada, a faixa só sai quando a pessoa se afasta
-            // de verdade; andando, segue até assentar e então para de vez (nada de ficar "nadando").
-            if followMoving {
-                if abs(goal - current) < 0.004 && abs(followVelocity) < 0.03 {
-                    followMoving = false
-                    followHold = current
-                }
-            } else if abs(goal - current) > 0.02 {
-                followMoving = true
-            }
-            let aim = followMoving ? goal : followHold
-            next = Self.smoothDamp(current, to: aim, velocity: &followVelocity,
-                                   smoothTime: 0.2, maxSpeed: 2.5, dt: CGFloat(dt))
-        } else {
-            // Ninguém à vista: freia suave e fica parada.
-            followVelocity *= CGFloat(exp(-dt / 0.12))
-            if abs(followVelocity) < 0.002 { followVelocity = 0; followHold = current; return }
-            next = current + followVelocity * CGFloat(dt)
-            followHold = next
-        }
-        if next <= 0 || next >= 1 { followVelocity = 0 }
-        next = min(max(next, 0), 1)
+        let goal = bandGoal(autoFramer.currentTarget(at: framePTS), layout: layout, framePTS: framePTS)
+        let next = follower.step(current, goal: goal, at: framePTS)
         guard next != current else { return }
-        lock.lock(); panValue = next; recordPan(next, at: framePTS); lock.unlock()
+        lock.lock(); panValue = next; recordPan(next, at: framePTS); let live = liveGuide; lock.unlock()
+        if live { return }       // o visor segue a guia ao vivo
         autoPanPublishCounter += 1
         if autoPanPublishCounter % 2 == 0 {
             DispatchQueue.main.async {
@@ -1782,6 +1763,70 @@ final class CameraEngine: NSObject, ObservableObject {
                 self.pan = latest
                 self.autoUpdatingPan = false
             }
+        }
+    }
+
+    /// Para onde a faixa deve ir (`pan`), ou nil sem ninguém à vista.
+    private func bandGoal(_ target: AutoFramer.Target?, layout: CropLayout, framePTS: CMTime) -> CGFloat? {
+        guard let t = target else { return nil }
+        // A detecção vem de um quadro um pouco anterior: prevê onde a pessoa está agora
+        // e um pouquinho à frente (o "respiro" que o operador de câmera dá na direção do movimento).
+        let age = (t.time.isValid && framePTS.isValid) ? max(CMTimeGetSeconds(CMTimeSubtract(framePTS, t.time)), 0) : 0
+        let lead = CGFloat(min(age + 0.08, 0.25))
+        let v = abs(t.velocity) > 0.03 ? t.velocity : 0          // abaixo disso é tremor da detecção
+        let center = t.center + v * lead
+        let headTop = t.headTop + v * lead
+        lock.lock(); let landscape = autoLandscape; lock.unlock()
+        // Deitado (faixa 9:16): para quem segura, o eixo é o lado a lado → cabeça no centro.
+        if landscape { return layout.pan(placing: center, at: 0.5) }
+        // Em pé (faixa 16:9): cabeça um pouco acima do meio e sempre com um respiro
+        // acima do cabelo (nada de cortar a testa quando o rosto está perto).
+        // Calibrado no teste: 0,42 cortava a testa; cabeça inteira a 0,45 cortava a boca.
+        let centered = layout.pan(placing: center, at: 0.48)
+        let headroom = layout.pan(placing: headTop, at: 0.03)
+        return min(centered, headroom)
+    }
+
+    /// Guia do visor com a imagem de agora (liveQueue). Mesmas regras de movimento do vídeo.
+    private func handleLiveGuide(_ sampleBuffer: CMSampleBuffer) {
+        lock.lock()
+        let active = liveGuide && autoFrameOn && CACurrentMediaTime() > manualPanUntil
+        let current = livePan
+        let hold = autoHold, front = positionShared == .front
+        lock.unlock()
+        guard active, let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        var image = CIImage(cvPixelBuffer: pixelBuffer)
+        if image.extent.width > image.extent.height {
+            image = image.oriented(.right)
+            image = image.transformed(by: CGAffineTransform(translationX: -image.extent.minX, y: -image.extent.minY))
+        }
+        liveFramer.submit(image, at: pts, orientation: hold.isLandscape ? .init(clockwise: hold.fileAngle(front: front)) : .up)
+        let clock = CACurrentMediaTime()
+        if clock - lastLiveLog > 3 {
+            lastLiveLog = clock
+            let lag = Int(CMTimeGetSeconds(CMTimeSubtract(Self.hostNow(), pts)) * 1000)
+            log("Guia ao vivo: \(liveFramer.takeSummary()) • guia \(String(format: "%.2f", Double(current))) • atraso \(lag) ms • \(Int(image.extent.width))×\(Int(image.extent.height))")
+        }
+        let goal = bandGoal(liveFramer.currentTarget(at: pts), layout: CropLayout(bufferSize: image.extent.size), framePTS: pts)
+        let next = liveFollower.step(current, goal: goal, at: pts)
+        guard next != current else { return }
+        lock.lock()
+        let stillActive = liveGuide && autoFrameOn && CACurrentMediaTime() > manualPanUntil
+        if stillActive { livePan = next }
+        lock.unlock()
+        guard stillActive else { return }
+        livePublishCounter += 1
+        guard livePublishCounter % 2 == 0 else { return }
+        DispatchQueue.main.async {
+            self.lock.lock()
+            let show = self.liveGuide && self.autoFrameOn && CACurrentMediaTime() > self.manualPanUntil
+            let latest = self.livePan
+            self.lock.unlock()
+            guard show, self.pan != latest else { return }
+            self.autoUpdatingPan = true
+            self.pan = latest
+            self.autoUpdatingPan = false
         }
     }
 
@@ -1934,6 +1979,8 @@ extension CameraEngine: AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureA
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         if output === videoOutput {
             handleVideo(sampleBuffer)
+        } else if output === liveOutput {
+            handleLiveGuide(sampleBuffer)
         } else if output === audioOutput {
             handleAudio(sampleBuffer, connection: connection)
         }
