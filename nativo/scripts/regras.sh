@@ -28,5 +28,11 @@ if ! grep -q "movieFragmentInterval = " DualCam/TrackWriter.swift; then
   falhou=1
 fi
 
+# E15: BGRA no gravador ou redução sem Lanczos tiram nitidez da faixa.
+if grep -n "32BGRA" DualCam/TrackWriter.swift || ! grep -q "lanczosScaleTransform" DualCam/FrameRenderer.swift; then
+  echo "::error::E15 — a faixa usa Lanczos e o gravador recebe YCbCr (docs/ERROS_CONHECIDOS.md)."
+  falhou=1
+fi
+
 [ $falhou -eq 0 ] && echo "Regras do projeto: OK"
 exit $falhou

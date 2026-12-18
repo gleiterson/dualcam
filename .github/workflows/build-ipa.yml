@@ -39,12 +39,12 @@ jobs:
 
       - name: Teste de nitidez e cor (com o código de imagem do app)
         run: |
-          swiftc -O DualCam/FrameRenderer.swift testes/imagem/main.swift -o /tmp/teste-imagem
+          swiftc -O DualCam/FrameRenderer.swift DualCam/FormatPicker.swift testes/imagem/main.swift -o /tmp/teste-imagem
           /tmp/teste-imagem
 
       - name: Teste de não perder o take (mata a gravação no meio e recupera)
         run: |
-          swiftc -O DualCam/TrackWriter.swift DualCam/TakeFiles.swift testes/gravacao/main.swift -o /tmp/teste-gravacao
+          swiftc -O DualCam/FrameRenderer.swift DualCam/TrackWriter.swift DualCam/TakeFiles.swift testes/gravacao/main.swift -o /tmp/teste-gravacao
           /tmp/teste-gravacao
 
       - name: Instalar XcodeGen

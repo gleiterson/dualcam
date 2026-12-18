@@ -23,6 +23,7 @@ e **falha o build** se o erro voltar.
 | E11 | Troca de câmera: "imagem nova" antes de a sessão ficar pronta (desfoque saía cedo) | Com a estabilização, ainda chegam ~2 s de quadros antigos; eles contavam como "4 quadros novos", e sobrava contagem de uma troca anterior | Só contam quadros capturados depois do `commitConfiguration` (`freshFrameSince`); a contagem zera no início de cada troca | Não |
 | E5 | Compilação: "multiple global actor attributes" | `@MainActor` repetido numa função já dentro de contexto `@MainActor` | Conferir os atributos ao inserir funções no CameraEngine | O próprio build |
 | E14 | App fechado no meio da gravação (ou ligação, outro app, calor, pouco espaço) podia perder o take | O MP4 só ficava completo ao parar, e a interrupção da câmera só ia para o registro | Gravar em MOV com blocos de 2 s na pasta interna `EmGravacao`; `TakeFiles` troca para MP4 no fim e recupera ao abrir o app. Interrupção encerra e salva sozinha. **Ainda não testado no aparelho** | Sim (regras.sh e testes/gravacao) |
+| E15 | Vídeo da faixa menos nítido que o possível | A redução 2160→1920 usava o modo rápido do Core Image, cada quadro passava por BGRA e o arquivo saía sem marca de cor | `FrameRenderer`: Lanczos com passos de 1/8 px, saída YCbCr e Rec. 709; `FormatPicker` escolhe o formato por estabilização, sensor completo e 2× nativo. **Ainda não testado no aparelho** | Sim (regras.sh e testes/imagem) |
 
 ## Comportamentos aprovados (não mudar sem combinar)
 

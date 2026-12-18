@@ -577,33 +577,25 @@ final class CameraEngine: NSObject, ObservableObject {
         func dims(_ f: AVCaptureDevice.Format) -> CMVideoDimensions {
             CMVideoFormatDescriptionGetDimensions(f.formatDescription)
         }
-        func ratio(_ f: AVCaptureDevice.Format) -> Double {
-            let d = dims(f)
-            return Double(d.width) / Double(max(d.height, 1))
+        let wantedMode = config.stabilization.avMode
+        let facts = candidates.map { f in
+            FormatFacts(width: Int(dims(f).width), height: Int(dims(f).height),
+                        stabilizes: wantedMode == .off || f.isVideoStabilizationModeSupported(wantedMode),
+                        binned: f.isVideoBinned,
+                        nativeZoom: !f.secondaryNativeResolutionZoomFactors.isEmpty)
         }
-        func pixels(_ f: AVCaptureDevice.Format) -> Int {
-            let d = dims(f)
-            return Int(d.width) * Int(d.height)
-        }
-
-        var chosen: AVCaptureDevice.Format?
-        switch config.sensor {
-        case .uhd16x9:
-            chosen = candidates.first { dims($0).width == 3840 && dims($0).height == 2160 }
-                ?? candidates.filter { abs(ratio($0) - 16.0 / 9.0) < 0.02 && dims($0).width <= 3840 }
-                    .max { pixels($0) < pixels($1) }
-        case .full4x3:
-            chosen = candidates.filter { abs(ratio($0) - 4.0 / 3.0) < 0.02 && dims($0).width <= 4032 }
-                .max { pixels($0) < pixels($1) }
-        }
-        if chosen == nil {
-            chosen = candidates.filter { dims($0).width <= 4032 }.max { pixels($0) < pixels($1) }
+        var index = config.sensor == .uhd16x9 ? FormatPicker.best16x9(facts) : FormatPicker.best4x3(facts)
+        if index == nil {
+            index = FormatPicker.largest(facts)
             log("Aviso: formato \(config.sensor.rawValue) a \(fps)fps não existe nesta câmera — usando o maior disponível")
         }
-        guard let format = chosen else {
+        guard let index else {
             log("ERRO: nenhum formato a \(fps)fps")
             return
         }
+        let format = candidates[index]
+        let same = facts.indices.filter { facts[$0].width == facts[index].width && facts[$0].height == facts[index].height }
+        log("Escolha do formato: \((same.firstIndex(of: index) ?? 0) + 1)º de \(same.count) com \(facts[index].width)x\(facts[index].height) • estabiliza \(facts[index].stabilizes ? "sim" : "não") • sensor \(facts[index].binned ? "agrupado" : "completo") • 2× nativo \(facts[index].nativeZoom ? "sim" : "não")")
 
         do {
             try camera.lockForConfiguration()

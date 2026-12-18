@@ -127,8 +127,13 @@ struct SettingsView: View {
                     Picker("Tipo de arquivo", selection: $store.value.fileFormat) {
                         ForEach(FileFormat.allCases) { Text($0.rawValue).tag($0) }
                     }
-                    Picker("Nitidez do recorte", selection: $store.value.sensor) {
-                        ForEach(SensorMode.allCases) { Text($0.label).tag($0) }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Picker("Área da câmera", selection: $store.value.sensor) {
+                            ForEach(SensorMode.allCases) { Text($0.label).tag($0) }
+                        }
+                        Text(store.value.sensor.note)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
                     }
                     Toggle("Mostrar 25 e 50 qps", isOn: $show50Hz)
                     Picker("Controles da câmera", selection: $store.value.manualLens) {

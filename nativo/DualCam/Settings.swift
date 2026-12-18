@@ -14,7 +14,14 @@ enum SensorMode: String, CaseIterable, Identifiable, Codable {
     var label: String {
         switch self {
         case .uhd16x9: return "Normal"
-        case .full4x3: return "Mais nítido (4:3)"
+        case .full4x3: return "Sensor inteiro"
+        }
+    }
+
+    var note: String {
+        switch self {
+        case .uhd16x9: return "Formato 4K da câmera."
+        case .full4x3: return "Faixa mais nítida e com mais cena nos lados. O celular pode esquentar mais."
         }
     }
 }

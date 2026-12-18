@@ -44,7 +44,13 @@ final class TrackWriter {
             AVVideoCodecKey: codec == .hevc ? AVVideoCodecType.hevc : AVVideoCodecType.h264,
             AVVideoWidthKey: Int(storedSize.width),
             AVVideoHeightKey: Int(storedSize.height),
-            AVVideoCompressionPropertiesKey: compression
+            AVVideoCompressionPropertiesKey: compression,
+            // Diz ao player qual é a cor (Rec. 709): sem isso, cada app adivinha.
+            AVVideoColorPropertiesKey: [
+                AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
+                AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+                AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2
+            ]
         ]
 
         videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
@@ -59,7 +65,7 @@ final class TrackWriter {
         adaptor = AVAssetWriterInputPixelBufferAdaptor(
             assetWriterInput: videoInput,
             sourcePixelBufferAttributes: [
-                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+                kCVPixelBufferPixelFormatTypeKey as String: FrameRenderer.pixelFormat,
                 kCVPixelBufferWidthKey as String: Int(storedSize.width),
                 kCVPixelBufferHeightKey as String: Int(storedSize.height),
                 kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any]()

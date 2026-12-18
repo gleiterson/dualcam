@@ -111,6 +111,12 @@ if let url = await TakeFiles.deliver(normal, to: final, as: .mp4) {
           "\(url.pathExtension) • \(String(format: "%.2f", d.seconds)) s • \(d.frames)/\(track.appendedFrames) quadros • \(d.audio) trilha de som")
 } else { check("take normal", false, "não entregou") }
 
+// A cor fica marcada no arquivo final.
+let colors = try await AVURLAsset(url: final.appendingPathComponent("FlowTake_20260101_100000_horizontal_16x9.mp4"))
+    .loadTracks(withMediaType: .video)[0].load(.formatDescriptions)[0]
+let matrix = CMFormatDescriptionGetExtension(colors, extensionKey: kCMFormatDescriptionExtension_YCbCrMatrix) as? String
+check("cor marcada", matrix == kCMFormatDescriptionYCbCrMatrix_ITU_R_709_2 as String, matrix ?? "sem marca")
+
 // 2. App morto aos ~9 s: tem que sobrar pelo menos 5 s, em MP4 e em MOV.
 for (type, ext) in [(AVFileType.mp4, "mp4"), (.mov, "mov")] {
     let raw = work.appendingPathComponent("FlowTake_20260101_11000\(ext == "mp4" ? 0 : 1)_horizontal_16x9.mov")
