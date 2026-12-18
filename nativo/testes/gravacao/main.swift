@@ -40,8 +40,9 @@ func tone(_ i: Int) -> CMSampleBuffer {
     return out!
 }
 
-/// Grava `seconds` no ritmo real (como a câmera).
-func record(_ track: TrackWriter, seconds: Int) {
+/// Grava `seconds` no ritmo real (como a câmera). `progress`: arquivo onde anota o último quadro entregue.
+func record(_ track: TrackWriter, seconds: Int, progress: URL? = nil) {
+    let begin = Date()
     guard track.writer.startWriting() else { print("::error::startWriting: \(String(describing: track.writer.error))"); exit(1) }
     track.writer.startSession(atSourceTime: .zero)
     for i in 0..<(seconds * fps) {
@@ -61,13 +62,18 @@ func record(_ track: TrackWriter, seconds: Int) {
             track.appendedFrames += 1
         }
         if let audio = track.audioInput, audio.isReadyForMoreMediaData { audio.append(tone(i)) }
-        Thread.sleep(forTimeInterval: 1 / Double(fps))
+        if let progress { try? Data("\(i + 1)".utf8).write(to: progress) }
+        Thread.sleep(until: begin.addingTimeInterval(Double(i + 1) / Double(fps)))
     }
 }
 
 let args = CommandLine.arguments
-if args.count == 3, args[1] == "gravar" {          // processo que vai ser morto
-    record(try makeWriter(URL(fileURLWithPath: args[2])), seconds: 60)
+if args.count == 5, args[1] == "gravar" {          // processo que vai ser morto
+    let track = try makeWriter(URL(fileURLWithPath: args[2]))
+    if let seconds = Double(args[4]), seconds > 0 {  // outro tamanho de bloco, só para comparar
+        track.writer.movieFragmentInterval = CMTime(seconds: seconds, preferredTimescale: 600)
+    }
+    record(track, seconds: 60, progress: URL(fileURLWithPath: args[3]))
     exit(0)
 }
 
@@ -117,22 +123,30 @@ let colors = try await AVURLAsset(url: final.appendingPathComponent("FlowTake_20
 let matrix = CMFormatDescriptionGetExtension(colors, extensionKey: kCMFormatDescriptionExtension_YCbCrMatrix) as? String
 check("cor marcada", matrix == kCMFormatDescriptionYCbCrMatrix_ITU_R_709_2 as String, matrix ?? "sem marca")
 
-// 2. App morto aos ~9 s: tem que sobrar pelo menos 5 s, em MP4 e em MOV.
-for (type, ext) in [(AVFileType.mp4, "mp4"), (.mov, "mov")] {
-    let raw = work.appendingPathComponent("FlowTake_20260101_11000\(ext == "mp4" ? 0 : 1)_horizontal_16x9.mov")
+// 2. App morto depois de ~9 s gravados: mede quanto se perdeu do fim, em MP4 e em MOV.
+// As linhas "compara" só informam (outros tamanhos de bloco).
+for (index, (type, ext, block)) in [(AVFileType.mp4, "mp4", 0.0), (.mov, "mov", 0), (.mp4, "mp4", 2), (.mp4, "mp4", 1), (.mp4, "mp4", 0.5)].enumerated() {
+    let raw = work.appendingPathComponent("FlowTake_20260101_11000\(index)_horizontal_16x9.mov")
+    let progress = root.appendingPathComponent("quadros\(index).txt")
     let child = Process()
     child.executableURL = URL(fileURLWithPath: args[0])
-    child.arguments = ["gravar", raw.path]
+    child.arguments = ["gravar", raw.path, progress.path, "\(block)"]
     try child.run()
-    try await Task.sleep(nanoseconds: 10_000_000_000)
+    func recorded() -> Int { (try? String(contentsOf: progress, encoding: .utf8)).flatMap { Int($0) } ?? 0 }
+    let limit = Date().addingTimeInterval(40)
+    while recorded() < 285, Date() < limit { try await Task.sleep(nanoseconds: 20_000_000) }     // 9,5 s
     kill(child.processIdentifier, SIGKILL)
     child.waitUntilExit()
+    let given = Double(recorded()) / Double(fps)
     guard await TakeFiles.isPlayable(raw), let url = await TakeFiles.deliver(raw, to: final, as: type, rewrite: true) else {
         check("app morto (\(ext))", false, "não abriu"); continue
     }
     let d = try await describe(url)
-    check("app morto (\(ext))", url.pathExtension == ext && d.seconds > 5 && d.frames > 5 * fps * 8 / 10 && d.audio == 1,
-          "recuperados \(String(format: "%.1f", d.seconds)) s • \(d.frames) quadros • \(d.audio) trilha de som")
+    let detail = String(format: "gravados %.1f s, recuperados %.1f s, perdidos %.1f s", given, d.seconds, given - d.seconds)
+        + " • \(d.frames) quadros • \(d.audio) trilha de som"
+    if block > 0 { print("      compara bloco de \(block) s: \(detail)"); continue }
+    check("app morto (\(ext))", url.pathExtension == ext && given >= 9 && given - d.seconds <= 3
+            && abs(Double(d.frames) / Double(fps) - d.seconds) < 0.5 && d.audio == 1, detail)
 }
 
 // 3. Arquivo estragado não é dado como bom, mas também não some.
