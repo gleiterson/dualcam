@@ -9,6 +9,12 @@ on:
     branches: [main]
     paths: ['nativo/**', '.github/workflows/build-ipa.yml']
   workflow_dispatch:
+    inputs:
+      mac:
+        description: Mac do GitHub (o macos-15 serve quando a fila do macos-26 está cheia)
+        type: choice
+        options: [macos-26, macos-15]
+        default: macos-26
 
 defaults:
   run:
@@ -16,7 +22,7 @@ defaults:
 
 jobs:
   build:
-    runs-on: macos-26
+    runs-on: ${{ inputs.mac || 'macos-26' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
