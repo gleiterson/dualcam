@@ -22,6 +22,7 @@ e **falha o build** se o erro voltar.
 | E13 | Rosto distorce no vídeo da faixa azul durante movimentos | Em aberto: continua com luz do dia. Falta analisar o vídeo azul e o amarelo do mesmo take | Não corrigir por hipótese: medir nos dois arquivos antes | Não |
 | E11 | Troca de câmera: "imagem nova" antes de a sessão ficar pronta (desfoque saía cedo) | Com a estabilização, ainda chegam ~2 s de quadros antigos; eles contavam como "4 quadros novos", e sobrava contagem de uma troca anterior | Só contam quadros capturados depois do `commitConfiguration` (`freshFrameSince`); a contagem zera no início de cada troca | Não |
 | E5 | Compilação: "multiple global actor attributes" | `@MainActor` repetido numa função já dentro de contexto `@MainActor` | Conferir os atributos ao inserir funções no CameraEngine | O próprio build |
+| E14 | App fechado no meio da gravação (ou ligação, outro app, calor, pouco espaço) podia perder o take | O MP4 só ficava completo ao parar, e a interrupção da câmera só ia para o registro | Gravar em MOV com blocos de 2 s na pasta interna `EmGravacao`; `TakeFiles` troca para MP4 no fim e recupera ao abrir o app. Interrupção encerra e salva sozinha. **Ainda não testado no aparelho** | Sim (regras.sh e testes/gravacao) |
 
 ## Comportamentos aprovados (não mudar sem combinar)
 

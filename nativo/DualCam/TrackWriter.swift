@@ -1,6 +1,8 @@
 import AVFoundation
 
 /// Um arquivo de saída (vídeo + áudio). O app usa dois: o 9:16 e o 16:9.
+/// Grava sempre MOV em blocos: se o app fechar no meio, o que já foi gravado continua abrindo
+/// (TakeFiles troca para MP4 no fim, sem recomprimir).
 final class TrackWriter {
     let name: String
     let url: URL
@@ -20,14 +22,15 @@ final class TrackWriter {
          bitrate: Int,
          frameRate: Int,
          transform: CGAffineTransform,
-         audioSettings: [String: Any]?,
-         fileType: AVFileType = .mp4) throws {
+         audioSettings: [String: Any]?) throws {
         self.name = name
         self.url = url
         self.storedSize = storedSize
 
         try? FileManager.default.removeItem(at: url)
-        writer = try AVAssetWriter(outputURL: url, fileType: fileType)
+        writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+        // No pior caso, perdem-se os últimos ~2 s.
+        writer.movieFragmentInterval = CMTime(value: 2, timescale: 1)
 
         var compression: [String: Any] = [
             AVVideoAverageBitRateKey: bitrate,

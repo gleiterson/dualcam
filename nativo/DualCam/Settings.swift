@@ -107,7 +107,6 @@ enum FileFormat: String, CaseIterable, Identifiable, Codable {
     var id: String { rawValue }
 
     var fileType: AVFileType { self == .mov ? .mov : .mp4 }
-    var fileExtension: String { self == .mov ? "mov" : "mp4" }
 }
 
 /// Velocidade da troca de zoom durante a gravação. O valor bruto fica salvo nos ajustes: não mudar.

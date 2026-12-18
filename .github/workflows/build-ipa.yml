@@ -42,6 +42,11 @@ jobs:
           swiftc -O DualCam/FrameRenderer.swift testes/imagem/main.swift -o /tmp/teste-imagem
           /tmp/teste-imagem
 
+      - name: Teste de não perder o take (mata a gravação no meio e recupera)
+        run: |
+          swiftc -O DualCam/TrackWriter.swift DualCam/TakeFiles.swift testes/gravacao/main.swift -o /tmp/teste-gravacao
+          /tmp/teste-gravacao
+
       - name: Instalar XcodeGen
         run: brew install xcodegen
 

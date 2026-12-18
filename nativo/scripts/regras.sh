@@ -22,5 +22,11 @@ if ! grep -q "let band = layout.videoBandRect" DualCam/CameraEngine.swift; then
   falhou=1
 fi
 
+# E14: sem blocos, um app fechado no meio da gravação deixa um arquivo que não abre.
+if ! grep -q "movieFragmentInterval = " DualCam/TrackWriter.swift; then
+  echo "::error::E14 — a gravação precisa ser em blocos (docs/ERROS_CONHECIDOS.md)."
+  falhou=1
+fi
+
 [ $falhou -eq 0 ] && echo "Regras do projeto: OK"
 exit $falhou

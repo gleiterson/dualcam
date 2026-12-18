@@ -80,6 +80,26 @@ enum RecordingFiles {
         f.dateFormat = "yyyyMMdd_HHmmss"
         return f.string(from: date)
     }
+
+    /// "FlowTake_20261210_191200_…" → a data em que o take começou.
+    static func date(fromName name: String) -> Date? {
+        let parts = name.split(separator: "_")
+        guard parts.count >= 3 else { return nil }
+        let f = DateFormatter()
+        f.dateFormat = "yyyyMMdd_HHmmss"
+        return f.date(from: "\(parts[1])_\(parts[2])")
+    }
+
+    /// Espaço livre em bytes (nil se o iOS não informar).
+    static var freeBytes: Int64? {
+        let home = URL(fileURLWithPath: NSHomeDirectory())
+        guard let values = try? home.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]),
+              let free = values.volumeAvailableCapacityForImportantUsage, free > 0 else { return nil }
+        return free
+    }
+
+    /// Abaixo disto a gravação para: ainda cabe fechar os arquivos.
+    static let minimumFreeBytes: Int64 = 500_000_000
 }
 
 // MARK: - Motor
@@ -314,6 +334,15 @@ final class CameraEngine: NSObject, ObservableObject {
     private var freshFrameSince: CMTime = .invalid
     private var framesAfterSwitch = 0
 
+    /// Último quadro gravado: o som não passa dele (dataQueue).
+    private var lastVideoTime: CMTime = .invalid
+    /// Por que o sistema encerrou a gravação (main); entra no aviso de "salvo".
+    private var systemStopReason: String?
+    /// Tempo extra que o iOS dá para salvar se a pessoa sair do app (main).
+    private var saveTask: UIBackgroundTaskIdentifier = .invalid
+    private var pendingSaves = 0
+    private var lastSpaceCheck = Date.distantPast      // main
+
     private var uiTimer: Timer?
     private var recordStartDate: Date?
 
@@ -340,6 +369,7 @@ final class CameraEngine: NSObject, ObservableObject {
         }
         observeSystemEvents()
         updateThermal()
+        recoverInterruptedTakes()
         isStarted = true
         var cfg = settings
         if !audioOK { cfg.microphone = false }
@@ -1253,6 +1283,7 @@ final class CameraEngine: NSObject, ObservableObject {
         let t = Date().timeIntervalSince(start)
         if let last = markers.last, t - last < 1 { return }   // toque duplo sem querer
         markers.append(t)
+        if let key = recordingKey { MarkerStore.save(markers, key: key) }
         haptic(.rigid)
         flash("Marca \(markers.count) · \(MarkerChips.text(t))")
     }
@@ -1281,7 +1312,13 @@ final class CameraEngine: NSObject, ObservableObject {
     @MainActor
     func startRecording(orientation: HoldOrientation) {
         guard !isRecording, !isBusy else { return }
+        if let free = RecordingFiles.freeBytes, free < RecordingFiles.minimumFreeBytes {
+            flash("Pouco espaço no iPhone: libere espaço para gravar")
+            log("Gravação não iniciada: \(free / 1_000_000) MB livres")
+            return
+        }
         isBusy = true
+        systemStopReason = nil
         let pressTime = Self.hostNow()
         let pressDate = Date()
         let s = uiSettings
@@ -1300,15 +1337,17 @@ final class CameraEngine: NSObject, ObservableObject {
         let stamp = RecordingFiles.stamp()
         markers = []
         recordingKey = "FlowTake_\(stamp)"
+        // Já no começo: se o take for interrompido, a cor de cada arquivo continua certa.
+        MarkerStore.saveBand(key: "FlowTake_\(stamp)", bandIsVertical: landscape)
 
         dataQueue.async {
-            let folder = RecordingFiles.folder
+            let folder = AppFolders.emGravacao
             let audioSettings: [String: Any]? = s.microphone
                 ? self.audioOutput.recommendedAudioSettingsForAssetWriter(writingTo: s.fileFormat.fileType) as? [String: Any]
                 : nil
             let transform = CGAffineTransform(rotationAngle: plan.angle)
             func fileName(vertical: Bool) -> URL {
-                folder.appendingPathComponent("FlowTake_\(stamp)_\(vertical ? "vertical_9x16" : "horizontal_16x9").\(s.fileFormat.fileExtension)")
+                folder.appendingPathComponent("FlowTake_\(stamp)_\(vertical ? "vertical_9x16" : "horizontal_16x9").mov")
             }
             do {
                 let fr = layout.frameRect(), br = layout.bandRect(pan: 0.5)
@@ -1320,7 +1359,7 @@ final class CameraEngine: NSObject, ObservableObject {
                         url: fileName(vertical: plan.frameIsVertical),
                         storedSize: size,
                         codec: s.codec, bitrate: s.bitrate(for: size), frameRate: s.fps,
-                        transform: transform, audioSettings: audioSettings, fileType: s.fileFormat.fileType)
+                        transform: transform, audioSettings: audioSettings)
                 }
                 if plan.recordBand {
                     let size = layout.storedBandSize(s.resolution)
@@ -1329,7 +1368,7 @@ final class CameraEngine: NSObject, ObservableObject {
                         url: fileName(vertical: !plan.frameIsVertical),
                         storedSize: size,
                         codec: s.codec, bitrate: s.bandBitrate(for: size), frameRate: s.fps,
-                        transform: transform, audioSettings: audioSettings, fileType: s.fileFormat.fileType)
+                        transform: transform, audioSettings: audioSettings)
                 }
             } catch {
                 log("ERRO ao preparar arquivos: \(error.localizedDescription)")
@@ -1365,6 +1404,7 @@ final class CameraEngine: NSObject, ObservableObject {
                 self.uiTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
                     guard let self, let start = self.recordStartDate else { return }
                     self.elapsed = Date().timeIntervalSince(start)
+                    self.checkSpace()
                 }
             }
         }
@@ -1378,13 +1418,10 @@ final class CameraEngine: NSObject, ObservableObject {
         uiTimer = nil
         UIApplication.shared.isIdleTimerDisabled = false
         haptic(.light)
+        beginSave()
         let settings = uiSettings
         let date = recordStartDate ?? Date()
-        if let key = recordingKey {
-            MarkerStore.save(markers, key: key)
-            MarkerStore.saveBand(key: key, bandIsVertical: recordingOrientation.isLandscape)
-        }
-        recordingKey = nil
+        recordingKey = nil      // marcas e cor já foram salvas durante a gravação
 
         // A tela já mostra parado; o arquivo ainda recebe os quadros atrasados até o instante
         // do toque (a estabilização entrega ~2 s depois). Segurança: fecha em até 4 s.
@@ -1415,6 +1452,14 @@ final class CameraEngine: NSObject, ObservableObject {
         if startTime.isValid {
             flushAudio()
         }
+        if writingStarted, lastVideoTime.isValid {
+            // Interrompido, o som pode ter passado da imagem (a estabilização atrasa os quadros):
+            // os arquivos terminam junto com o último quadro, sem imagem parada no fim.
+            let end = CMTimeAdd(lastVideoTime, CMTime(value: 1, timescale: CMTimeScale(max(settings.fps, 1))))
+            for t in [writerFrame, writerBand].compactMap({ $0 }) where t.writer.status == .writing {
+                t.writer.endSession(atSourceTime: end)
+            }
+        }
         // 9:16 primeiro na revisão
         var writers = [writerFrame, writerBand].compactMap { $0 }
         writers.sort { $0.name == "9:16" && $1.name != "9:16" }
@@ -1430,6 +1475,7 @@ final class CameraEngine: NSObject, ObservableObject {
                 self.isRecording = false
                 self.mini.image = nil
                 self.flash("Nada foi gravado (Ajustes › Reportar problema)")
+                self.endSave()
             }
             return
         }
@@ -1445,13 +1491,13 @@ final class CameraEngine: NSObject, ObservableObject {
             t.writer.finishWriting { group.leave() }
         }
         group.notify(queue: saveQueue) {
-            var items: [ReviewItem] = []
-            for t in writers {
+            let done = writers
+            for t in done {
                 if t.writer.status == .completed {
                     let bytes = (try? FileManager.default.attributesOfItem(atPath: t.url.path)[.size] as? Int) ?? 0
                     log("\(t.name): OK • \(t.appendedFrames) quadros • \(t.droppedFrames) perdidos • \(bytes / 1_000_000) MB • \(String(format: "%.1f", Double(bytes) * 8 * Double(settings.fps) / Double(max(t.appendedFrames, 1)) / 1_000_000)) Mbps reais")
-                    items.append(ReviewItem(url: t.url, isVideo: true, format: t.name))
                 } else {
+                    // Os blocos já gravados continuam valendo: tenta entregar mesmo assim.
                     log("\(t.name): FALHOU • \(t.writer.error?.localizedDescription ?? "sem detalhe")")
                 }
             }
@@ -1460,7 +1506,123 @@ final class CameraEngine: NSObject, ObservableObject {
                 self.isRecording = false
                 self.mini.image = nil
             }
-            self.finish(items: items, settings: settings, date: date)
+            Task {
+                let t0 = CFAbsoluteTimeGetCurrent()
+                var items: [ReviewItem] = []
+                for t in done {
+                    let broken = t.writer.status != .completed
+                    if broken, !(await TakeFiles.isPlayable(t.url)) { continue }
+                    if let url = await TakeFiles.deliver(t.url, to: RecordingFiles.folder,
+                                                         as: settings.fileFormat.fileType, rewrite: broken) {
+                        items.append(ReviewItem(url: url, isVideo: true, format: t.name))
+                    }
+                }
+                log("Arquivos prontos em \(Int((CFAbsoluteTimeGetCurrent() - t0) * 1000)) ms")
+                self.finish(items: items, settings: settings, date: date)
+            }
+        }
+    }
+
+    // MARK: Não perder o take
+
+    /// Encerra e salva a gravação por conta própria (ligação, outro app, espaço, calor).
+    private func stopForSystem(_ reason: String) {
+        DispatchQueue.main.async {
+            guard self.isRecording else { return }
+            log("Encerrando a gravação: \(reason)")
+            self.systemStopReason = reason
+            self.stopRecording(immediately: true)
+        }
+    }
+
+    /// A cada 5 s de gravação (main).
+    private func checkSpace() {
+        guard Date().timeIntervalSince(lastSpaceCheck) > 5 else { return }
+        lastSpaceCheck = Date()
+        DispatchQueue.global(qos: .utility).async {
+            guard let free = RecordingFiles.freeBytes, free < RecordingFiles.minimumFreeBytes else { return }
+            self.stopForSystem("Espaço acabando")
+        }
+    }
+
+    /// Pede ao iOS tempo para terminar de salvar mesmo se a pessoa sair do app (main).
+    @MainActor
+    private func beginSave() {
+        pendingSaves += 1
+        guard saveTask == .invalid else { return }
+        saveTask = UIApplication.shared.beginBackgroundTask(withName: "Salvar gravação") { [weak self] in
+            // Acabou o tempo: o que faltar é recuperado quando o app abrir de novo.
+            MainActor.assumeIsolated { self?.releaseSaveTask() }
+        }
+    }
+
+    @MainActor
+    private func endSave() {
+        pendingSaves = max(pendingSaves - 1, 0)
+        if pendingSaves == 0 { releaseSaveTask() }
+    }
+
+    @MainActor
+    private func releaseSaveTask() {
+        guard saveTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(saveTask)
+        saveTask = .invalid
+    }
+
+    /// Takes que ficaram na pasta interna: o app fechou antes de terminar. Chamado uma vez, ao abrir.
+    @MainActor
+    private func recoverInterruptedTakes() {
+        // A lista é feita antes de poder gravar: nunca pega um take em andamento.
+        let files = ((try? FileManager.default.contentsOfDirectory(at: AppFolders.emGravacao,
+                                                                   includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.pathExtension.lowercased() == "mov" }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        guard !files.isEmpty else { return }
+        let type = uiSettings.fileFormat.fileType
+        let takes = Dictionary(grouping: files) { MarkerStore.key(forFilename: $0.lastPathComponent) }
+        log("Takes interrompidos encontrados: \(takes.count)")
+        Task {
+            for key in takes.keys.sorted() {
+                await self.recover(key: key, files: takes[key] ?? [], type: type)
+            }
+        }
+    }
+
+    private func recover(key: String, files: [URL], type: AVFileType) async {
+        // Se a recuperação fechar o app, na próxima vez o arquivo vai como está (sem ficar em círculo).
+        let triedKey = "flowtake.recuperando"
+        let triedBefore = UserDefaults.standard.string(forKey: triedKey) == key
+        UserDefaults.standard.set(key, forKey: triedKey)
+        var items: [ReviewItem] = []
+        for raw in files {
+            let vertical = raw.lastPathComponent.contains("vertical")
+            let playable = triedBefore ? false : await TakeFiles.isPlayable(raw)
+            if playable, let url = await TakeFiles.deliver(raw, to: RecordingFiles.folder, as: type, rewrite: true) {
+                items.append(ReviewItem(url: url, isVideo: true, format: vertical ? "9:16" : "16:9"))
+                log("Recuperado: \(url.lastPathComponent)")
+            } else if TakeFiles.move(raw, to: RecordingFiles.folder) != nil {
+                log("Não abriu; deixado em Arquivos › FlowTake › Gravações: \(raw.lastPathComponent)")
+            }
+        }
+        UserDefaults.standard.removeObject(forKey: triedKey)
+        items.sort { $0.format == "9:16" && $1.format != "9:16" }
+        var saved = false
+        if !items.isEmpty, PhotoLibrary.canRead {
+            do {
+                try await PhotoLibrary.save(items, date: RecordingFiles.date(fromName: key) ?? Date())
+                saved = true
+                Self.removeFiles(items.map(\.url))
+            } catch {
+                log("ERRO ao salvar o take recuperado: \(error.localizedDescription)")
+            }
+        }
+        let wasSaved = saved
+        let message = items.isEmpty ? "Um take interrompido não abriu (Arquivos › FlowTake › Gravações)"
+            : saved ? "Take interrompido recuperado ✓"
+            : "Take interrompido recuperado (Arquivos › FlowTake › Gravações)"
+        await MainActor.run {
+            self.flash(message)
+            if wasSaved { self.refreshThumbnail() }
         }
     }
 
@@ -1468,7 +1630,10 @@ final class CameraEngine: NSObject, ObservableObject {
     /// Sem acesso ao Fotos, os arquivos ficam no app (Arquivos › FlowTake).
     private func finish(items: [ReviewItem], settings: CaptureSettings, date: Date) {
         guard !items.isEmpty else {
-            DispatchQueue.main.async { self.flash("Falha ao gravar (Ajustes › Reportar problema)") }
+            DispatchQueue.main.async {
+                self.flash("Falha ao gravar (Ajustes › Reportar problema)")
+                self.endSave()
+            }
             return
         }
         let n = items.count
@@ -1492,11 +1657,14 @@ final class CameraEngine: NSObject, ObservableObject {
             } else {
                 log("Sem acesso ao Fotos: arquivos ficam no app")
             }
-            let message = saved ? "\(what) \(savedWord) no álbum FlowTake" : "\(what) \(keptWord) no app (Arquivos › No meu iPhone › FlowTake › Gravações)"
+            let result = saved ? "\(what) \(savedWord) no álbum FlowTake" : "\(what) \(keptWord) no app (Arquivos › No meu iPhone › FlowTake › Gravações)"
             let askReview = items.first?.isVideo == true && ReviewPrompt.recordSuccess()
             await MainActor.run {
                 if let thumb { self.lastThumbnail = thumb }
                 if askReview { self.wantsReview = true }
+                let reason = isVideo ? self.systemStopReason : nil
+                if isVideo { self.systemStopReason = nil }
+                let message = reason.map { "\($0). \(result)" } ?? result
                 // Foto tirada gravando: só o aviso rápido (a revisão cobriria a câmera e o
                 // botão de volume deixaria de parar a gravação). Os 3 primeiros takes mostram a revisão.
                 let firstTakes = isVideo && Self.reviewsShown < 3
@@ -1505,9 +1673,10 @@ final class CameraEngine: NSObject, ObservableObject {
                     self.review = ReviewData(items: items, savedToPhotos: saved, message: message)
                     if saved { self.pendingCleanup = items.map(\.url) }
                 } else {
-                    self.flash(saved ? "\(what) \(savedWord) ✓" : message)
+                    self.flash(saved && reason == nil ? "\(what) \(savedWord) ✓" : message)
                     if saved { Self.removeFiles(items.map(\.url)) }
                 }
+                if isVideo { self.endSave() }
             }
         }
     }
@@ -1549,9 +1718,7 @@ final class CameraEngine: NSObject, ObservableObject {
 
     /// Minutos que ainda cabem no armazenamento com os ajustes atuais.
     func remainingMinutes(settings: CaptureSettings) -> Int? {
-        let home = URL(fileURLWithPath: NSHomeDirectory())
-        guard let values = try? home.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]),
-              let free = values.volumeAvailableCapacityForImportantUsage, free > 0 else { return nil }
+        guard let free = RecordingFiles.freeBytes else { return nil }
         let layout = CropLayout(bufferSize: bufferSize)
         var bitsPerSecond = 0
         if settings.mode.recordsVertical { bitsPerSecond += settings.bitrate(for: layout.storedFrameSize(settings.resolution)) }
@@ -1669,6 +1836,7 @@ final class CameraEngine: NSObject, ObservableObject {
             }
             writers.forEach { $0.writer.startSession(atSourceTime: pts) }
             startTime = pts
+            lastVideoTime = pts
             writingStarted = true
             captureDrops = 0
             dropReasons = [:]
@@ -1694,6 +1862,7 @@ final class CameraEngine: NSObject, ObservableObject {
         bandTravel = max(bandTravel, abs(band.minY - lastBandY))
         lastBandY = band.minY
         if let b = writerBand { render(image, crop: band, into: b, at: pts, mirror: plan.mirror) }
+        lastVideoTime = pts
         let renderTime = CACurrentMediaTime() - renderStart
         renderTotal += renderTime
         renderWorst = max(renderWorst, renderTime)
@@ -1940,12 +2109,29 @@ final class CameraEngine: NSObject, ObservableObject {
 
     private func observeSystemEvents() {
         let nc = NotificationCenter.default
-        nc.addObserver(forName: .AVCaptureSessionRuntimeError, object: session, queue: nil) { note in
+        nc.addObserver(forName: .AVCaptureSessionRuntimeError, object: session, queue: nil) { [weak self] note in
             let error = note.userInfo?[AVCaptureSessionErrorKey] as? Error
             log("ERRO da sessão: \(error?.localizedDescription ?? "?")")
+            guard let self else { return }
+            self.stopForSystem("A câmera parou")
+            self.sessionQueue.async {
+                // Com calma: se a câmera continuar falhando, não fica tentando sem parar.
+                Thread.sleep(forTimeInterval: 1)
+                if !self.session.isRunning { self.session.startRunning() }
+            }
         }
-        nc.addObserver(forName: .AVCaptureSessionWasInterrupted, object: session, queue: nil) { note in
+        nc.addObserver(forName: .AVCaptureSessionWasInterrupted, object: session, queue: nil) { [weak self] note in
             log("Câmera interrompida: \(String(describing: note.userInfo))")
+            let raw = (note.userInfo?[AVCaptureSessionInterruptionReasonKey] as? NSNumber)?.intValue
+            let text: String
+            switch raw.flatMap(AVCaptureSession.InterruptionReason.init(rawValue:)) {
+            case .videoDeviceNotAvailableInBackground: text = "Você saiu do app"
+            case .audioDeviceInUseByAnotherClient: text = "Ligação ou outro app usou o microfone"
+            case .videoDeviceInUseByAnotherClient: text = "Outro app usou a câmera"
+            case .videoDeviceNotAvailableDueToSystemPressure: text = "iPhone quente demais"
+            default: text = "Câmera interrompida"
+            }
+            self?.stopForSystem(text)
         }
         nc.addObserver(forName: .AVCaptureSessionInterruptionEnded, object: session, queue: nil) { _ in
             log("Interrupção terminou")
@@ -1953,6 +2139,7 @@ final class CameraEngine: NSObject, ObservableObject {
         nc.addObserver(forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
             self?.updateThermal()
             log("Temperatura: \(self?.thermalText() ?? "?")")
+            if ProcessInfo.processInfo.thermalState == .critical { self?.stopForSystem("iPhone quente demais") }
         }
         nc.addObserver(forName: Notification.Name("UIApplicationDidEnterBackgroundNotification"), object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }

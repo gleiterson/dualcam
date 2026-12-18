@@ -64,4 +64,14 @@ enum AppFolders {
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
     }
+
+    /// Take sendo gravado agora. O que sobrar aqui ao abrir o app é de uma gravação interrompida.
+    static var emGravacao: URL {
+        var url = privada.appendingPathComponent("EmGravacao", isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? url.setResourceValues(values)
+        return url
+    }
 }
