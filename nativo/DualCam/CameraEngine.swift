@@ -156,6 +156,10 @@ final class CameraEngine: NSObject, ObservableObject {
     private var bandTravel: CGFloat = 0           // dataQueue: maior passo da faixa (px/quadro), para o log
     private var lastBandY: CGFloat = 0            // dataQueue
     private var captureDrops = 0                  // dataQueue: quadros que a câmera descartou
+    private var dropReasons: [String: Int] = [:]  // dataQueue: por que descartou
+    private var renderTotal: CFTimeInterval = 0   // dataQueue: tempo para preparar os quadros do take
+    private var renderWorst: CFTimeInterval = 0   // dataQueue
+    private var renderCount = 0                   // dataQueue
     private var follower = BandFollower()         // dataQueue: faixa do vídeo
 
     // Guia do visor ao vivo. Com Cinemática/Cinemática+, os quadros do vídeo chegam até ~2 s atrasados
@@ -264,8 +268,8 @@ final class CameraEngine: NSObject, ObservableObject {
     }
 
 
-    private let ciContext = CIContext(options: [.cacheIntermediates: false])
-    private let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
+    private let renderer = FrameRenderer()
+    private var ciContext: CIContext { renderer.context }
 
     // Compartilhado entre filas (protegido por lock)
     private let lock = NSLock()
@@ -499,6 +503,8 @@ final class CameraEngine: NSObject, ObservableObject {
             if let problem = ObjCCatch.run(step) { log("Aviso (\(name)): \(problem)") }
         }
         session.commitConfiguration()
+        // O iOS decide o modo depois do commit: confere o que ficou ativo de verdade.
+        sessionQueue.asyncAfter(deadline: .now() + 1) { self.logActiveStabilization() }
         if switchStart > 0 {
             log("Troca: sessão pronta em \(switchElapsed()) ms")
             // O visor (camada de prévia) mostra a câmera nova logo depois daqui, mas os quadros
@@ -616,7 +622,13 @@ final class CameraEngine: NSObject, ObservableObject {
             mode = chosen
         }
         connection.preferredVideoStabilizationMode = mode
-        log("Estabilização: \(config.stabilization.rawValue)")
+        log("Estabilização pedida: \(CameraReport.name(mode))")
+    }
+
+    /// Registra a estabilização que o iPhone ativou (pode ser diferente da pedida). sessionQueue.
+    private func logActiveStabilization() {
+        guard let connection = videoOutput.connection(with: .video) else { return }
+        log("Estabilização ativa: \(CameraReport.name(connection.activeVideoStabilizationMode)) • pedida: \(CameraReport.name(connection.preferredVideoStabilizationMode))")
     }
 
     /// Liga a guia ao vivo só quando a estabilização atrasa os quadros do vídeo.
@@ -658,15 +670,8 @@ final class CameraEngine: NSObject, ObservableObject {
     }
 
     private func logFormats(of camera: AVCaptureDevice) {
-        var seen = Set<String>()
-        var lines: [String] = []
-        for f in camera.formats {
-            let d = CMVideoFormatDescriptionGetDimensions(f.formatDescription)
-            let fps = Int(f.videoSupportedFrameRateRanges.map(\.maxFrameRate).max() ?? 0)
-            let key = "\(d.width)x\(d.height) até \(fps)fps"
-            if seen.insert(key).inserted { lines.append(key) }
-        }
-        log("\(camera.localizedName) — \(lines.count) formatos: " + lines.joined(separator: ", "))
+        let lines = CameraReport.lines(of: camera)
+        log("\(camera.localizedName) — \(lines.count) formatos de gravação:\n  " + lines.joined(separator: "\n  "))
     }
 
     // MARK: Capacidades e valores atuais
@@ -1429,6 +1434,9 @@ final class CameraEngine: NSObject, ObservableObject {
             return
         }
 
+        let reasons = dropReasons.map { "\($0.key) \($0.value)" }.joined(separator: ", ")
+        log("Resumo do take: \(renderCount) quadros • câmera descartou \(captureDrops)\(reasons.isEmpty ? "" : " (\(reasons))") • preparo por quadro: média \(String(format: "%.1f", renderTotal / Double(max(renderCount, 1)) * 1000)) ms, pior \(String(format: "%.1f", renderWorst * 1000)) ms")
+
         let group = DispatchGroup()
         for t in writers {
             t.videoInput.markAsFinished()
@@ -1663,6 +1671,11 @@ final class CameraEngine: NSObject, ObservableObject {
             startTime = pts
             writingStarted = true
             captureDrops = 0
+            dropReasons = [:]
+            renderTotal = 0
+            renderWorst = 0
+            renderCount = 0
+            sessionQueue.async { self.logActiveStabilization() }
             bandTravel = 0
             lastBandY = layout.videoBandRect(pan: currentPan).minY
             // Áudio já recebido desde o instante deste quadro entra no arquivo.
@@ -1675,11 +1688,16 @@ final class CameraEngine: NSObject, ObservableObject {
             log("Primeiro quadro: \(Int(size.width))x\(Int(size.height))")
         }
 
+        let renderStart = CACurrentMediaTime()
         if let f = writerFrame { render(image, crop: layout.frameRect(), into: f, at: pts, mirror: plan.mirror) }
         let band = layout.videoBandRect(pan: currentPan)
         bandTravel = max(bandTravel, abs(band.minY - lastBandY))
         lastBandY = band.minY
         if let b = writerBand { render(image, crop: band, into: b, at: pts, mirror: plan.mirror) }
+        let renderTime = CACurrentMediaTime() - renderStart
+        renderTotal += renderTime
+        renderWorst = max(renderWorst, renderTime)
+        renderCount += 1
 
         let second = Int(CMTimeGetSeconds(CMTimeSubtract(pts, startTime)))
         if second != lastLoggedSecond {
@@ -1714,19 +1732,7 @@ final class CameraEngine: NSObject, ObservableObject {
             track.droppedFrames += 1
             return
         }
-        // Core Image tem origem embaixo à esquerda: inverte o Y do recorte.
-        let ciRect = CGRect(x: r.minX, y: image.extent.height - r.maxY, width: r.width, height: r.height)
-        let sx = track.storedSize.width / ciRect.width
-        let sy = track.storedSize.height / ciRect.height
-        var cropped = image
-            .clampedToExtent()      // recorte com fração de pixel sem borda escura; `bounds` corta no fim
-            .transformed(by: CGAffineTransform(translationX: -ciRect.minX, y: -ciRect.minY))
-            .transformed(by: CGAffineTransform(scaleX: sx, y: sy))
-        if mirror {
-            cropped = cropped.transformed(by: CGAffineTransform(scaleX: -1, y: 1)
-                .translatedBy(x: -track.storedSize.width, y: 0))
-        }
-        ciContext.render(cropped, to: output, bounds: CGRect(origin: .zero, size: track.storedSize), colorSpace: colorSpace)
+        renderer.render(image, crop: r, into: output, size: track.storedSize, mirror: mirror)
 
         if track.adaptor.append(output, withPresentationTime: pts) {
             track.appendedFrames += 1
@@ -1988,6 +1994,10 @@ extension CameraEngine: AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureA
 
     /// A câmera descartou um quadro (o processamento não deu conta): vira salto no movimento.
     func captureOutput(_ output: AVCaptureOutput, didDrop sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
-        if output === videoOutput { captureDrops += 1 }
+        guard output === videoOutput else { return }
+        captureDrops += 1
+        let reason = CMGetAttachment(sampleBuffer, key: kCMSampleBufferAttachmentKey_DroppedFrameReason,
+                                     attachmentModeOut: nil) as? String ?? "sem motivo"
+        dropReasons[reason, default: 0] += 1
     }
 }

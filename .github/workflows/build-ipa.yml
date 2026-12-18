@@ -16,7 +16,7 @@ defaults:
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -25,13 +25,22 @@ jobs:
         run: bash scripts/regras.sh
         working-directory: nativo
 
-      - name: Versão do Xcode
-        run: xcodebuild -version
+      - name: Escolher o Xcode mais novo (o mesmo da versão da loja)
+        run: |
+          XC=$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1)
+          sudo xcode-select -s "$XC/Contents/Developer"
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
 
       - name: Teste do rastreio (detector real da Apple; se falhar, não gera IPA)
         run: |
           swiftc -O DualCam/AutoFrame.swift testes/main.swift -o /tmp/teste-rastreio
           /tmp/teste-rastreio testes/pessoa.jpg
+
+      - name: Teste de nitidez e cor (com o código de imagem do app)
+        run: |
+          swiftc -O DualCam/FrameRenderer.swift testes/imagem/main.swift -o /tmp/teste-imagem
+          /tmp/teste-imagem
 
       - name: Instalar XcodeGen
         run: brew install xcodegen
