@@ -25,7 +25,11 @@ func tone(_ i: Int) -> CMSampleBuffer {
     var format: CMAudioFormatDescription?
     CMAudioFormatDescriptionCreate(allocator: nil, asbd: &asbd, layoutSize: 0, layout: nil, magicCookieSize: 0,
                                    magicCookie: nil, extensions: nil, formatDescriptionOut: &format)
-    let samples = (0..<count).map { Int16(8000 * sin(2 * .pi * 440 * Double(i * count + $0) / 48_000)) }
+    let step: Double = 2 * Double.pi * 440 / 48_000
+    let samples: [Int16] = (0..<count).map { (n: Int) -> Int16 in
+        let angle: Double = step * Double(i * count + n)
+        return Int16(8000 * sin(angle))
+    }
     var block: CMBlockBuffer?
     CMBlockBufferCreateWithMemoryBlock(allocator: nil, memoryBlock: nil, blockLength: count * 2, blockAllocator: nil,
                                        customBlockSource: nil, offsetToData: 0, dataLength: count * 2,
