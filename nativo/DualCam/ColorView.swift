@@ -451,16 +451,7 @@ struct ColorView: View {
         remember()
         let item = AVPlayerItem(asset: source), filter = preview
         _ = try? await source.load(.tracks, .duration)
-        let made = await Task.detached(priority: .userInitiated) { () -> AVVideoComposition in
-            let context = CIContext(options: [.cacheIntermediates: false])
-            let c = AVMutableVideoComposition(asset: source) { request in
-                request.finish(with: filter.apply(request.sourceImage), context: context)
-            }
-            c.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
-            c.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
-            c.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
-            return c
-        }.value
+        let made = await Task.detached(priority: .userInitiated) { LutExporter.preview(source, lut: filter) }.value
         item.videoComposition = made
         composition = made
         let p = AVPlayer(playerItem: item)

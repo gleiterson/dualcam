@@ -53,6 +53,18 @@ enum LutExporter {
         }
     }
 
+    /// O vídeo com a LUT na tela, sem criar arquivo. Fica aqui para o teste comparar com o arquivo salvo.
+    static func preview(_ source: AVAsset, lut: LutFilter) -> AVVideoComposition {
+        let context = CIContext(options: [.cacheIntermediates: false])
+        let c = AVMutableVideoComposition(asset: source) { request in
+            request.finish(with: lut.apply(request.sourceImage), context: context)
+        }
+        c.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
+        c.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
+        c.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
+        return c
+    }
+
     /// O arquivo novo existe duas vezes por um instante (no app e no Fotos ou no app que recebe).
     static func checkSpace(for source: AVAsset, output: Output) async throws {
         guard let track = try await source.loadTracks(withMediaType: .video).first else { return }

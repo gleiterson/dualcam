@@ -25,6 +25,7 @@ struct Teste {
         colors()
         layers()
         try await copy()
+        try await shadows()
         print(failures == 0 ? "LUT: OK" : "::error::LUT: \(failures) falha(s)")
         exit(failures == 0 ? 0 : 1)
     }
@@ -178,6 +179,107 @@ struct Teste {
         check(LutCube.stack([]) == nil && LutCube.stack([(cube: all[0].cube, intensity: 0)]) == nil, "camadas: nenhuma = original")
     }
 
+    // MARK: Sombras (relato de 22/12/2026: preto mais cinza no Instagram)
+
+    /// Cinzas quase pretos, em faixas verticais.
+    static let darks: [Float] = [0, 0.01, 0.02, 0.04, 0.06, 0.1, 0.2, 0.5]
+
+    /// Um quadro do meio, no formato pedido, do arquivo ou da prévia.
+    static func middle(_ url: URL, format: OSType, preview: LutFilter? = nil) async throws -> CVPixelBuffer {
+        let asset = AVURLAsset(url: url), tracks = try await asset.loadTracks(withMediaType: .video)
+        let reader = try AVAssetReader(asset: asset), settings = [kCVPixelBufferPixelFormatTypeKey as String: format]
+        let out: AVAssetReaderOutput
+        if let preview {
+            let o = AVAssetReaderVideoCompositionOutput(videoTracks: tracks, videoSettings: settings)
+            o.videoComposition = LutExporter.preview(asset, lut: preview)
+            out = o
+        } else { out = AVAssetReaderTrackOutput(track: tracks[0], outputSettings: settings) }
+        reader.add(out)
+        reader.startReading()
+        var n = 0
+        while let s = out.copyNextSampleBuffer() {
+            if let b = CMSampleBufferGetImageBuffer(s) { n += 1; if n == 15 { return b } }
+        }
+        throw reader.error ?? LutError.incomplete
+    }
+
+    /// Brilho médio de cada faixa. `bgra`: verde de 0 a 255; senão, Y de 16 a 235.
+    static func bands(_ b: CVPixelBuffer, bgra: Bool) -> [Float] {
+        CVPixelBufferLockBaseAddress(b, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(b, .readOnly) }
+        let base = (bgra ? CVPixelBufferGetBaseAddress(b) : CVPixelBufferGetBaseAddressOfPlane(b, 0))!.assumingMemoryBound(to: UInt8.self)
+        let row = bgra ? CVPixelBufferGetBytesPerRow(b) : CVPixelBufferGetBytesPerRowOfPlane(b, 0)
+        let band = CVPixelBufferGetWidth(b) / darks.count, y0 = CVPixelBufferGetHeight(b) / 2
+        return darks.indices.map { (i: Int) -> Float in
+            var sum: Float = 0
+            for y in 0..<16 { for x in 0..<16 {
+                let col = i * band + band / 2 + x
+                sum += Float(base[(y0 + y) * row + (bgra ? col * 4 + 1 : col)])
+            } }
+            return sum / 256
+        }
+    }
+
+    static func shadows() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("teste-sombras-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = folder.appendingPathComponent("escuro.mov")
+        try await record(source, codec: .hevc, frames: fps, upright: true) { b in
+            let base = CVPixelBufferGetBaseAddressOfPlane(b, 0)!.assumingMemoryBound(to: UInt8.self)
+            let row = CVPixelBufferGetBytesPerRowOfPlane(b, 0), w = CVPixelBufferGetWidth(b), band = w / darks.count
+            for y in 0..<CVPixelBufferGetHeight(b) { for x in 0..<w {
+                base[y * row + x] = UInt8((16 + 219 * darks[min(x / band, darks.count - 1)]).rounded())
+            } }
+        }
+        let video = FrameRenderer.pixelFormat, original = bands(try await middle(source, format: video), bgra: false)
+        func show(_ v: [Float]) -> String { v.map { String(format: "%.1f", $0) }.joined(separator: " ") }
+        func gap(_ a: [Float], _ b: [Float]) -> Float { zip(a, b).map { abs($0 - $1) }.max() ?? 99 }
+        let all = Lut.builtIn
+        let cases: [(String, [(cube: LutCube, intensity: Double)])] = [
+            ("sem LUT", []),
+            ("P&B", [(cube: all[2].cube, intensity: 1)]),
+            ("Filme + Teal", [(cube: all[0].cube, intensity: 1), (cube: all[3].cube, intensity: 1)]),
+            ("Bleach + Vibrante", [(cube: all[5].cube, intensity: 1), (cube: all[9].cube, intensity: 0.6)])
+        ]
+        for (i, (name, list)) in cases.enumerated() {
+            let cube = LutCube.stack(list), dst = folder.appendingPathComponent("s\(i).mov")
+            try await LutExporter.export(AVURLAsset(url: source), to: dst, lut: LutFilter(cube)) { _ in }
+            let want = original.map { (y: Float) -> Float in
+                let c = SIMD3<Float>(repeating: (y - 16) / 219)
+                return ycc(cube?.color(at: c) ?? c).x
+            }
+            let file = bands(try await middle(dst, format: video), bgra: false)
+            let screen = bands(try await middle(source, format: video, preview: LutFilter(cube)), bgra: false)
+            check(gap(file, want) <= 2, "sombras \(name): arquivo \(show(file)) | esperado \(show(want))")
+            check(gap(screen, file) <= 2, "sombras \(name): tela Cor \(show(screen)) igual ao arquivo")
+            // Só informação: a mesma imagem num app que respeita a marca Rec. 709 e num que a ignora (lê como sRGB).
+            let plain = bands(try await middle(dst, format: kCVPixelFormatType_32BGRA), bgra: true)
+            let g = AVAssetImageGenerator(asset: AVURLAsset(url: dst))
+            g.requestedTimeToleranceBefore = .zero
+            g.requestedTimeToleranceAfter = .zero
+            let image = try await g.image(at: CMTime(value: 14, timescale: CMTimeScale(fps))).image
+            var b: CVPixelBuffer?
+            CVPixelBufferCreate(nil, image.width, image.height, kCVPixelFormatType_32BGRA, nil, &b)
+            CVPixelBufferLockBaseAddress(b!, [])
+            CGContext(data: CVPixelBufferGetBaseAddress(b!), width: image.width, height: image.height, bitsPerComponent: 8,
+                      bytesPerRow: CVPixelBufferGetBytesPerRow(b!), space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                      bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)!
+                .draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            CVPixelBufferUnlockBaseAddress(b!, [])
+            print("ok sombras \(name): respeitando a marca \(show(bands(b!, bgra: true))) | ignorando a marca \(show(plain))")
+            if i == 0 { print("ok sombras: espaço de cor lido pelo sistema: \(image.colorSpace?.name as String? ?? "sem nome")") }
+        }
+        let fa = try await AVURLAsset(url: source).loadTracks(withMediaType: .video)[0].load(.formatDescriptions)[0]
+        let fb = try await AVURLAsset(url: folder.appendingPathComponent("s2.mov")).loadTracks(withMediaType: .video)[0].load(.formatDescriptions)[0]
+        for key in [kCMFormatDescriptionExtension_ColorPrimaries, kCMFormatDescriptionExtension_TransferFunction,
+                    kCMFormatDescriptionExtension_YCbCrMatrix, kCMFormatDescriptionExtension_FullRangeVideo] {
+            let a = CMFormatDescriptionGetExtension(fa, extensionKey: key).map { "\($0)" } ?? "-"
+            let b = CMFormatDescriptionGetExtension(fb, extensionKey: key).map { "\($0)" } ?? "-"
+            check(a == b, "sombras: marca \(key) \(a) → \(b)")
+        }
+    }
+
     // MARK: Cópia do vídeo
 
     static func tone(_ i: Int) -> CMSampleBuffer {
@@ -207,18 +309,20 @@ struct Teste {
     }
 
     /// 5 s em que cada quadro é mais claro que o anterior: dá para saber qual quadro é pelo brilho.
-    static func record(_ url: URL, codec: CodecChoice, size: CGSize = Teste.size) async throws {
+    static func record(_ url: URL, codec: CodecChoice, size: CGSize = Teste.size, frames: Int = 5 * fps,
+                       upright: Bool = false, paint: ((CVPixelBuffer) -> Void)? = nil) async throws {
         let track = try TrackWriter(name: "teste", url: url, storedSize: size, codec: codec, bitrate: 8_000_000, frameRate: fps,
-                                    transform: CGAffineTransform(rotationAngle: .pi / 2),
+                                    transform: upright ? .identity : CGAffineTransform(rotationAngle: .pi / 2),
                                     audioSettings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 48_000, AVNumberOfChannelsKey: 1])
         track.writer.startWriting()
         track.writer.startSession(atSourceTime: .zero)
-        for i in 0..<(5 * fps) {
+        for i in 0..<frames {
             var b: CVPixelBuffer?
             CVPixelBufferPoolCreatePixelBuffer(nil, track.adaptor.pixelBufferPool!, &b)
             CVPixelBufferLockBaseAddress(b!, [])
             memset(CVPixelBufferGetBaseAddressOfPlane(b!, 0)!, Int32(40 + i), CVPixelBufferGetBytesPerRowOfPlane(b!, 0) * Int(size.height))
             memset(CVPixelBufferGetBaseAddressOfPlane(b!, 1)!, 128, CVPixelBufferGetBytesPerRowOfPlane(b!, 1) * Int(size.height) / 2)
+            paint?(b!)
             CVPixelBufferUnlockBaseAddress(b!, [])
             while !track.videoInput.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(2)) }
             track.adaptor.append(b!, withPresentationTime: CMTime(value: CMTimeValue(i), timescale: CMTimeScale(fps)))
