@@ -172,7 +172,9 @@ struct ModePicker: View {
 // MARK: - Medidor de áudio
 
 struct AudioMeter: View {
-    let level: Float
+    @ObservedObject var feed: AudioFeed
+    let on: Bool
+    private var level: Float { on ? feed.level : 0 }
 
     var body: some View {
         HStack(alignment: .center, spacing: 3) {
@@ -200,9 +202,13 @@ struct AudioMeter: View {
 // MARK: - Histograma
 
 struct HistogramView: View {
-    let bins: [Float]
+    @ObservedObject var feed: AnalysisFeed
 
     var body: some View {
+        if !feed.histogram.isEmpty { chart(feed.histogram) }
+    }
+
+    private func chart(_ bins: [Float]) -> some View {
         HStack(alignment: .bottom, spacing: 1) {
             ForEach(Array(bins.enumerated()), id: \.offset) { _, v in
                 Rectangle()

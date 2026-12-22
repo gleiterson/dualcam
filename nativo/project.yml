@@ -32,6 +32,8 @@ targets:
         NSMicrophoneUsageDescription: "O FlowTake usa o microfone para gravar o áudio dos vídeos."
         NSPhotoLibraryAddUsageDescription: "O FlowTake salva os vídeos e fotos gravados no álbum FlowTake da sua galeria."
         NSPhotoLibraryUsageDescription: "O FlowTake mostra as suas gravações do álbum FlowTake."
+        # Animações a 120 quadros por segundo nos iPhones com ProMotion (sem isto o iOS limita a 60).
+        CADisableMinimumFrameDurationOnPhone: true
         NSMotionUsageDescription: "O FlowTake usa o movimento do aparelho para o nível e para saber se o celular está em pé ou deitado."
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true

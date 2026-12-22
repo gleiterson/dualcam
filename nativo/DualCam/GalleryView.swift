@@ -659,7 +659,7 @@ struct GalleryView: View {
             HStack(alignment: .bottom, spacing: 10) {
                 ForEach(take.sorted, id: \.localIdentifier) { asset in
                     let vertical = asset.pixelHeight > asset.pixelWidth
-                    let color = take.names[asset.localIdentifier].map { MarkerStore.color(forFilename: $0) }
+                    let color = take.names[asset.localIdentifier].map { _ in take.bands.contains(asset.localIdentifier) ? Color.dcCyan : .dcAmber }
                         ?? (vertical ? Color.dcAmber : Color.dcCyan)
                     Button {
                         viewing = IdentifiedAsset(asset: asset)

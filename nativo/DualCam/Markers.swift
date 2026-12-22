@@ -43,6 +43,9 @@ enum MarkerStore {
         log("Marcas salvas (\(times.count)) em \(key)")
     }
 
+    /// Todas as marcas de uma vez, para montar o álbum lendo o arquivo uma vez só.
+    static func all() -> [String: [Double]] { load() }
+
     static func markers(forFilename name: String) -> [Double] {
         load()[key(forFilename: name)] ?? []
     }

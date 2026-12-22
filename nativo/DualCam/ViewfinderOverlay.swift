@@ -17,9 +17,9 @@ struct ViewfinderOverlay: View {
     var showLabels: Bool = true
     var socialGuide: SocialGuide = .off
     var autoFrame = false
-    let zebra: CGImage?
-    let showLevel: Bool
-    let levelAngle: Double
+    /// Zebra e nível mudam muitas vezes por segundo: cada um redesenha só a própria camada. nil = desligado.
+    let zebra: AnalysisFeed?
+    let level: LevelFeed?
     let mirrored: Bool
     let onFocus: (CGPoint) -> Void
     /// Pinça: escala desde o início do gesto; `true` quando termina.
@@ -52,14 +52,7 @@ struct ViewfinderOverlay: View {
             let bRect = scaled(layout.displayRect(for: layout.bandRect(pan: pan)), to: size)
 
             ZStack(alignment: .topLeading) {
-                if let zebra {
-                    Image(decorative: zebra, scale: 1)
-                        .resizable()
-                        .interpolation(.none)
-                        .frame(width: size.width, height: size.height)
-                        .scaleEffect(x: mirrored ? -1 : 1, y: 1)
-                        .allowsHitTesting(false)
-                }
+                if let zebra { ZebraLayer(feed: zebra, size: size, mirrored: mirrored) }
 
                 dims(size: size, frame: showFrame ? fRect : nil, band: showBand ? bRect : nil)
 
@@ -91,15 +84,7 @@ struct ViewfinderOverlay: View {
                     }
                 }
 
-                if showLevel {
-                    let ok = abs(levelAngle) < 0.0175
-                    Rectangle()
-                        .fill(ok ? Color.dcGreen : Color.white.opacity(0.85))
-                        .frame(width: 130, height: 2)
-                        .rotationEffect(.radians(orientation.uiAngle.radians - levelAngle))
-                        .position(x: size.width / 2, y: size.height / 2)
-                        .allowsHitTesting(false)
-                }
+                if let level { LevelLine(feed: level, orientation: orientation, size: size) }
 
                 if let p = focusPoint {
                     RoundedRectangle(cornerRadius: 4)
@@ -347,5 +332,39 @@ struct ViewfinderOverlay: View {
             .background(Capsule().fill(Color.black.opacity(0.75)))
             .overlay(Capsule().stroke(Color.dcCyan, lineWidth: 1.5))
             .allowsHitTesting(false)
+    }
+}
+
+private struct ZebraLayer: View {
+    @ObservedObject var feed: AnalysisFeed
+    let size: CGSize
+    let mirrored: Bool
+
+    var body: some View {
+        if let zebra = feed.zebra {
+            Image(decorative: zebra, scale: 1)
+                .resizable()
+                .interpolation(.none)
+                .frame(width: size.width, height: size.height)
+                .scaleEffect(x: mirrored ? -1 : 1, y: 1)
+                .allowsHitTesting(false)
+        }
+    }
+}
+
+private struct LevelLine: View {
+    @ObservedObject var feed: LevelFeed
+    let orientation: HoldOrientation
+    let size: CGSize
+
+    var body: some View {
+        if feed.isUpright {
+            Rectangle()
+                .fill(abs(feed.angle) < 0.0175 ? Color.dcGreen : Color.white.opacity(0.85))
+                .frame(width: 130, height: 2)
+                .rotationEffect(.radians(orientation.uiAngle.radians - feed.angle))
+                .position(x: size.width / 2, y: size.height / 2)
+                .allowsHitTesting(false)
+        }
     }
 }

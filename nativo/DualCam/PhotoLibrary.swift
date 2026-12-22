@@ -298,16 +298,16 @@ struct Take: Identifiable {
     var assets: [PHAsset]
     /// Nome do arquivo de cada item (id → nome), para cor, marcas e tipo de corte.
     var names: [String: String] = [:]
+    // Calculados uma vez, fora da tela: a lista só lê (E19).
     /// Quantas marcas o take tem.
-    var markCount: Int {
-        guard let n = names.values.first else { return 0 }
-        return MarkerStore.markers(forFilename: n).count
-    }
-    /// "Cor" se algum vídeo tem LUT do app (no lugar ou em cópia), e o tipo de corte.
-    var tags: [String] {
-        let colored = assets.contains { PhotoLibrary.hasColor($0, name: names[$0.localIdentifier]) }
-        return (colored ? ["Cor"] : []) + [cutKind].compactMap { $0 }
-    }
+    var markCount = 0
+    /// Algum vídeo tem LUT do app (no lugar ou em cópia).
+    var colored = false
+    /// Quais vídeos vieram da faixa azul (id).
+    var bands: Set<String> = []
+
+    /// "Cor" e o tipo de corte.
+    var tags: [String] { (colored ? ["Cor"] : []) + [cutKind].compactMap { $0 } }
     /// "Clipe", "Parte" ou "Trecho" quando o take saiu da tesoura.
     var cutKind: String? {
         guard let n = names.values.first else { return nil }
@@ -336,28 +336,33 @@ final class TakeStore: ObservableObject {
             hasAccess = true
         }
         guard hasAccess else { takes = []; return }
-        let (assets, names) = await Task.detached(priority: .userInitiated) { () -> ([PHAsset], [String: String]) in
-            let list = PhotoLibrary.fetchAssets()
-            var names: [String: String] = [:]
-            for a in list {
-                if let n = PhotoLibrary.filename(of: a) { names[a.localIdentifier] = n }
-            }
-            return (list, names)
-        }.value
+        takes = await Task.detached(priority: .userInitiated) { Self.build() }.value
+    }
+
+    /// Lê o álbum e monta os takes com tudo o que a lista mostra. Fora da tela.
+    private static func build() -> [Take] {
+        let assets = PhotoLibrary.fetchAssets(), marks = MarkerStore.all()
         var groups: [Take] = []
         for asset in assets {
             let date = asset.creationDate ?? .distantPast
             let id = asset.localIdentifier
+            let name = PhotoLibrary.filename(of: asset)
             if let last = groups.indices.last, abs(groups[last].date.timeIntervalSince(date)) < 1.5,
                groups[last].assets.count < 2 {
                 groups[last].assets.append(asset)
-                groups[last].names[id] = names[id]
+                groups[last].names[id] = name
             } else {
                 var take = Take(id: id, date: date, assets: [asset])
-                take.names[id] = names[id]
+                take.names[id] = name
                 groups.append(take)
             }
+            let i = groups.count - 1
+            if PhotoLibrary.hasColor(asset, name: name) { groups[i].colored = true }
+            if let name {
+                if MarkerStore.isBand(filename: name) { groups[i].bands.insert(id) }
+                groups[i].markCount = max(groups[i].markCount, marks[MarkerStore.key(forFilename: name)]?.count ?? 0)
+            }
         }
-        takes = groups
+        return groups
     }
 }

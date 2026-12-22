@@ -40,5 +40,12 @@ if grep -rn "confirmationDialog" DualCam --include=*.swift; then
   falhou=1
 fi
 
+# E19: o que muda várias vezes por segundo, publicado no motor ou no MotionLevel, redesenha a tela inteira.
+if grep -nE "@Published.* var (audioLevel|zebraImage|level|angle)\b" DualCam/CameraEngine.swift DualCam/Orientation.swift \
+  | grep -vE "@Published var level: Float|fileprivate\(set\) var angle"; then
+  echo "::error::E19 — use um objeto próprio, como AudioFeed e LevelFeed (docs/ERROS_CONHECIDOS.md)."
+  falhou=1
+fi
+
 [ $falhou -eq 0 ] && echo "Regras do projeto: OK"
 exit $falhou

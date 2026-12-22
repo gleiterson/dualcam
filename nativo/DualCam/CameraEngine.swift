@@ -8,6 +8,16 @@ final class MiniFeed: ObservableObject {
     @Published var image: CGImage?
 }
 
+/// O que muda várias vezes por segundo fica fora do CameraEngine: publicado nele, redesenharia a tela inteira (E19).
+final class AudioFeed: ObservableObject {
+    @Published var level: Float = 0
+}
+
+final class AnalysisFeed: ObservableObject {
+    @Published var zebra: CGImage?
+    @Published var histogram: [Float] = []
+}
+
 // MARK: - Tipos publicados para a interface
 
 struct ZoomStop: Identifiable, Equatable {
@@ -127,10 +137,9 @@ final class CameraEngine: NSObject, ObservableObject {
     private var sessionFocusGen = 0          // sessionQueue
     @Published var zoomLabel = "1"
     @Published var torchOn = false
-    @Published var audioLevel: Float = 0
+    let audio = AudioFeed()
     @Published var thermal = "Normal"
-    @Published var histogram: [Float] = []
-    @Published var zebraImage: CGImage?
+    let analysis = AnalysisFeed()
     /// Miniatura ao vivo do outro formato. Fica num objeto próprio para não redesenhar a tela inteira.
     let mini = MiniFeed()
     /// Hora de pedir avaliação (a tela chama o requestReview do SwiftUI).
@@ -434,8 +443,8 @@ final class CameraEngine: NSObject, ObservableObject {
 
     private func setAnalysis(zebra: Bool, histogram: Bool) {
         lock.lock(); wantZebra = zebra; wantHistogram = histogram; lock.unlock()
-        if !zebra { zebraImage = nil }
-        if !histogram { self.histogram = [] }
+        if !zebra { analysis.zebra = nil }
+        if !histogram { analysis.histogram = [] }
     }
 
     // MARK: Configuração da sessão (sessionQueue)
@@ -1708,9 +1717,13 @@ final class CameraEngine: NSObject, ObservableObject {
         }
     }
 
+    private var freeSpace: (date: Date, bytes: Int64?) = (.distantPast, nil)      // main
+
     /// Minutos que ainda cabem no armazenamento com os ajustes atuais.
     func remainingMinutes(settings: CaptureSettings) -> Int? {
-        guard let free = RecordingFiles.freeBytes else { return nil }
+        // Consultar o espaço livre é lento e a tela de Ajustes pergunta a cada toque: vale por 3 s.
+        if Date().timeIntervalSince(freeSpace.date) > 3 { freeSpace = (Date(), RecordingFiles.freeBytes) }
+        guard let free = freeSpace.bytes else { return nil }
         let layout = CropLayout(bufferSize: bufferSize)
         var bitsPerSecond = 0
         if settings.mode.recordsVertical { bitsPerSecond += settings.bitrate(for: layout.storedFrameSize(settings.resolution)) }
@@ -2026,8 +2039,8 @@ final class CameraEngine: NSObject, ObservableObject {
         guard let cg = ciContext.createCGImage(small, from: small.extent) else { return }
         guard let result = FrameAnalyzer.analyze(cg, zebra: zebra, histogram: histogram) else { return }
         DispatchQueue.main.async {
-            if zebra { self.zebraImage = result.zebra }
-            if histogram { self.histogram = result.histogram }
+            if zebra { self.analysis.zebra = result.zebra }
+            if histogram { self.analysis.histogram = result.histogram }
         }
     }
 
@@ -2037,7 +2050,7 @@ final class CameraEngine: NSObject, ObservableObject {
             lastAudioPublish = now
             if let power = connection.audioChannels.first?.averagePowerLevel {
                 let level = max(0, min(1, (power + 50) / 50))
-                DispatchQueue.main.async { self.audioLevel = level }
+                DispatchQueue.main.async { self.audio.level = level }
             }
         }
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)

@@ -23,6 +23,9 @@ struct CameraPreview: UIViewRepresentable {
 
     func updateUIView(_ uiView: PreviewUIView, context: Context) {
         context.coordinator.action = onHardwareButton
+        // Só quando a câmera muda: a tela se redesenha por muitos outros motivos.
+        guard context.coordinator.version != configVersion else { return }
+        context.coordinator.version = configVersion
         uiView.applyRotation()
         // A conexão do preview é recriada ao trocar de câmera: tenta de novo logo em seguida.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { uiView.applyRotation() }
@@ -32,6 +35,7 @@ struct CameraPreview: UIViewRepresentable {
 
     final class Coordinator {
         var action: ((Bool) -> Void)?
+        var version: Int?
         func fire(_ secondary: Bool) { action?(secondary) }
     }
 }

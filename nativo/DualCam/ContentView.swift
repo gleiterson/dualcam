@@ -96,6 +96,7 @@ struct ContentView: View {
             engine.setMiniPaused(open)
             if !open { engine.apply(store.value) }
         }
+        .onChange(of: covered) { _, hidden in motion.level.paused = hidden }
         .onChange(of: engine.bufferSize) { _, _ in updateMinutes() }
         .onChange(of: engine.wantsReview) { _, _ in askReviewIfReady() }
         .onChange(of: autoFrameActive, initial: true) { _, on in
@@ -241,9 +242,12 @@ struct ContentView: View {
         withAnimation(.easeOut(duration: 0.18).delay(0.06)) { shutterFlash = false }
     }
 
+    /// Outra tela cobre o visor: rastreio e nível param, e a rolagem fica livre.
+    private var covered: Bool { showSettings || showGallery }
+
     /// A faixa segue a pessoa: ligado nos Ajustes, faixa em uso e destravada, fora do painel Pro.
     private var autoFrameActive: Bool {
-        settings.autoFrame && bandRecorded && !bandLocked && settings.mode != .photo && !showSettings
+        settings.autoFrame && bandRecorded && !bandLocked && settings.mode != .photo && !covered
     }
 
     /// Pede avaliação depois de um take salvo, sem atrapalhar a revisão nem uma gravação.
@@ -289,9 +293,8 @@ struct ContentView: View {
                         showLabels: settings.formatLabels,
                         socialGuide: settings.socialGuide,
                         autoFrame: autoFrameActive,
-                        zebra: settings.zebra ? engine.zebraImage : nil,
-                        showLevel: settings.level && motion.isUpright,
-                        levelAngle: motion.angle,
+                        zebra: settings.zebra ? engine.analysis : nil,
+                        level: settings.level ? motion.level : nil,
                         mirrored: engine.position == .front,
                         onFocus: { point in engine.focus(atDisplayPoint: point) },
                         onPinch: { scale, ended in
@@ -314,9 +317,7 @@ struct ContentView: View {
             VStack(spacing: 10) {
                 if engine.isRecording { recordingBar } else { topBar }
                 HStack(alignment: .top) {
-                    if settings.histogram && !engine.histogram.isEmpty {
-                        HistogramView(bins: engine.histogram)
-                    }
+                    if settings.histogram { HistogramView(feed: engine.analysis) }
                     Spacer()
                 }
                 Spacer()
@@ -428,7 +429,7 @@ struct ContentView: View {
 
     private var recordingBar: some View {
         HStack {
-            AudioMeter(level: settings.microphone ? engine.audioLevel : 0)
+            AudioMeter(feed: engine.audio, on: settings.microphone)
             Spacer()
             HStack(spacing: 6) {
                 Circle().fill(.white).frame(width: 8, height: 8)

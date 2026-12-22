@@ -57,10 +57,19 @@ extension CGImagePropertyOrientation {
     }
 }
 
+/// Nível do horizonte. Muda até 30 vezes por segundo: fica num objeto próprio, visto só pela linha do nível,
+/// para não redesenhar a tela inteira (E19).
+final class LevelFeed: ObservableObject {
+    @Published fileprivate(set) var angle: Double = 0      // radianos; 0 = celular reto em relação ao horizonte
+    @Published fileprivate(set) var isUpright = true
+    /// Outra tela cobre o visor: não precisa atualizar.
+    var paused = false
+}
+
 /// Acelerômetro: nível e orientação do aparelho (funciona mesmo com a rotação travada).
 final class MotionLevel: ObservableObject {
-    @Published var angle: Double = 0          // radianos; 0 = celular reto em relação ao horizonte
-    @Published var isUpright = true
+    let level = LevelFeed()
+    private var smooth: Double = 0
     @Published var orientation: HoldOrientation = .portrait
 
     private let manager = CMMotionManager()
@@ -70,12 +79,15 @@ final class MotionLevel: ObservableObject {
         manager.deviceMotionUpdateInterval = 1.0 / 30.0
         manager.startDeviceMotionUpdates(to: .main) { [weak self] motion, _ in
             guard let self, let g = motion?.gravity else { return }
-            self.isUpright = abs(g.z) < 0.8
             self.updateOrientation(g)
             // O nível mede o quanto o lado "de cima" atual está fora do horizonte.
             let raw = atan2(g.x, -g.y)
             let a = self.normalize(raw - self.orientationOffset)
-            if abs(a - self.angle) > .pi / 2 { self.angle = a } else { self.angle = self.angle * 0.7 + a * 0.3 }
+            if abs(a - self.smooth) > .pi / 2 { self.smooth = a } else { self.smooth = self.smooth * 0.7 + a * 0.3 }
+            guard !self.level.paused else { return }
+            let upright = abs(g.z) < 0.8
+            if upright != self.level.isUpright { self.level.isUpright = upright }
+            if abs(self.smooth - self.level.angle) > 0.001 { self.level.angle = self.smooth }
         }
     }
 
