@@ -7,7 +7,7 @@
 - **Um código só:** prévia, miniaturas, cópia e teste usam `LutFilter`.
 
 ## Etapas
-1. Álbum: LUTs, importação e cópia. Código pronto; falta compilar e testar no aparelho.
+1. Álbum: LUTs, importação e cópia. Compilada e com teste automático aprovado (21/12/2026); falta testar no aparelho.
 2. "Preparar para Instagram" (1080×1920, até 25 Mbps): só depois de comparar 4K e 1080p no perfil do usuário.
 3. LUT ao vivo no visor, com "só visualizar" ou "gravar no vídeo". Medir calor e quadros perdidos.
 4. Log 10 bits nos iPhones compatíveis (aparelho de teste: iPhone 17 Pro).
