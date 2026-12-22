@@ -1,4 +1,4 @@
-import AVKit
+import AVFoundation
 import Photos
 import SwiftUI
 import UniformTypeIdentifiers
@@ -16,6 +16,7 @@ struct ColorView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var player: AVPlayer?
+    @State private var clock = PlayerClock()
     @State private var composition: AVVideoComposition?
     @State private var preview = LutFilter()
     @State private var poster: UIImage?
@@ -48,6 +49,8 @@ struct ColorView: View {
 
     @State private var saving: Task<Void, Never>?
     @State private var progress = 0.0
+    /// O arquivo está pronto e o Fotos está guardando.
+    @State private var storing = false
     @State private var leftApp = false
     @State private var message: String?
     @State private var saved: [URL] = []        // guardados até o aviso fechar (para "Enviar")
@@ -80,22 +83,20 @@ struct ColorView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 14) {
+            VStack(spacing: 8) {
                 ZStack {
                     Color.black
-                    if let player { VideoPlayer(player: player) } else { ProgressView() }
+                    if let player { PlayerScreen(player: player, clock: clock) } else { ProgressView() }
                 }
                 .frame(maxHeight: .infinity)
-                if minimized {
-                    HStack {
-                        compareButton.disabled(layers.isEmpty).opacity(layers.isEmpty ? 0.4 : 1)
-                        Spacer()
-                        minimizeButton
-                    }
-                    .padding(.horizontal, 16)
-                } else {
-                    controls
+                HStack(spacing: 10) {
+                    PlayerBar(clock: clock).disabled(player == nil)
+                    if minimized { compareButton.disabled(layers.isEmpty).opacity(layers.isEmpty ? 0.4 : 1) }
+                    minimizeButton
                 }
+                .padding(.leading, 6)
+                .padding(.trailing, 16)
+                if !minimized { controls }
             }
             .padding(.bottom, minimized ? 4 : 12)
             .background(Color.black.ignoresSafeArea())
@@ -170,10 +171,7 @@ struct ColorView: View {
 
     private var controls: some View {
         VStack(spacing: 14) {
-            HStack(spacing: 8) {
-                layerBar
-                minimizeButton.padding(.trailing, 16)
-            }
+            layerBar
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(alignment: .top, spacing: 10) {
                     tile(nil)
@@ -239,11 +237,7 @@ struct ColorView: View {
     private var minimizeButton: some View {
         Button {
             withAnimation(.easeInOut(duration: 0.25)) { minimized.toggle() }
-            guard minimized, let player else { return }
-            if let item = player.currentItem, item.duration.isNumeric, player.currentTime() >= item.duration {
-                player.seek(to: .zero)
-            }
-            player.play()
+            if minimized { clock.play() }
         } label: {
             Image(systemName: minimized ? "chevron.up" : "chevron.down")
                 .font(.system(size: 16, weight: .bold))
@@ -285,7 +279,7 @@ struct ColorView: View {
                     .accessibilityLabel("Adicionar camada")
                 }
             }
-            .padding(.leading, 16)
+            .padding(.horizontal, 16)
         }
     }
 
@@ -425,7 +419,7 @@ struct ColorView: View {
             Color.black.opacity(0.7).ignoresSafeArea()
             VStack(spacing: 14) {
                 ProgressView(value: progress).frame(width: 200)
-                Text("Salvando \(Int(progress * 100))%").foregroundStyle(.white).monospacedDigit()
+                Text(storing ? "Guardando no Fotos…" : "Salvando \(Int(progress * 100))%").foregroundStyle(.white).monospacedDigit()
                 Button("Cancelar") { saving?.cancel() }.buttonStyle(.bordered).tint(.white)
             }
         }
@@ -470,6 +464,7 @@ struct ColorView: View {
         item.videoComposition = made
         composition = made
         let p = AVPlayer(playerItem: item)
+        clock.attach(p, duration: (try? await source.load(.duration).seconds) ?? 0)
         player = p
         p.play()
     }
@@ -542,6 +537,7 @@ struct ColorView: View {
         guard saving == nil else { return }
         player?.pause()
         progress = 0
+        storing = false
         leftApp = false
         let sources = both ? [asset, sibling].compactMap { $0 } : [asset]
         let chosen = layers
@@ -594,7 +590,11 @@ struct ColorView: View {
         let total = max(sources.reduce(0) { $0 + $1.duration }, 0.01)
         var done = 0.0
         for source in sources {
-            guard let input = await PhotoLibrary.editingInput(for: source, known: known),
+            let asked = Date()
+            // O vídeo da tela já está aberto; só o outro formato precisa ser pedido ao Fotos.
+            var opened = source.localIdentifier == asset.localIdentifier ? self.input : nil
+            if opened == nil { opened = await PhotoLibrary.editingInput(for: source, known: known) }
+            guard let input = opened,
                   let video = input.audiovisualAsset else { throw LutExporter.Failure.stopped("o vídeo não abriu") }
             try await LutExporter.checkSpace(for: video, output: .same)
             let url = try place(source, input)
@@ -604,8 +604,17 @@ struct ColorView: View {
             }
             withExtendedLifetime(input) {}
             done += share
-            log("Vídeo com cor: \(url.lastPathComponent) • \(Self.describe(layers)) • \(Int(source.duration)) s de vídeo em \(Int(Date().timeIntervalSince(begin))) s")
+            log("Vídeo com cor: abrir \(String(format: "%.1f", begin.timeIntervalSince(asked))) s • \(url.lastPathComponent) • \(Self.describe(layers)) • \(Int(source.duration)) s de vídeo em \(String(format: "%.1f", Date().timeIntervalSince(begin))) s")
         }
+    }
+
+    /// Entrega ao Fotos, medindo o tempo: esta parte é do iPhone e não tem porcentagem.
+    private func store(_ work: () async throws -> Void) async throws {
+        storing = true
+        defer { storing = false }
+        let begin = Date()
+        try await work()
+        log("Fotos guardou em \(String(format: "%.1f", Date().timeIntervalSince(begin))) s")
     }
 
     private func replace(_ sources: [PHAsset], layers: [ColorEdit.Layer]) async throws {
@@ -617,7 +626,7 @@ struct ColorView: View {
             edits.append((PhotoLibrary.fresh(source), output))
             return try output.renderedContentURL(for: .quickTimeMovie)
         }
-        try await PhotoLibrary.replace(edits)
+        try await store { try await PhotoLibrary.replace(edits) }
     }
 
     private func copy(_ sources: [PHAsset], layers: [ColorEdit.Layer]) async throws -> [URL] {
@@ -633,7 +642,7 @@ struct ColorView: View {
                 names.append((original, name))
                 return folder.appendingPathComponent(name)
             }
-            try await PhotoLibrary.saveClips([files])
+            try await store { try await PhotoLibrary.saveClips([files]) }
         } catch {
             files.forEach { try? FileManager.default.removeItem(at: $0) }
             throw error

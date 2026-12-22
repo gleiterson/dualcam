@@ -34,6 +34,7 @@ e **falha o build** se o erro voltar.
 - **Ações principais visíveis:** botão com ícone e nome, um toque até o resultado; nada importante escondido em ícone sem nome ou submenu. (regra do usuário, 21/12/2026 — por quê: "Para o Instagram" dentro de Enviar pedia dois toques e ninguém acharia)
 - **Botão com nome de um app abre esse app direto:** nunca passa pelo compartilhar do iPhone, onde a pessoa teria de escolher o mesmo app de novo. (regra do usuário, 21/12/2026 — por quê: o botão Instagram pedia Instagram duas vezes e ficava inútil)
 - **Referência para telas de edição: CapCut.** Na dúvida de como um controle de edição deve funcionar, seguir o jeito do CapCut. (regra do usuário, 21/12/2026 — por quê: o público já está acostumado com ele)
+- **Vídeo parado mostra o play:** na edição, quem olha a tela precisa ver que dá para tocar; não depender de controle que some sozinho. (regra do usuário, 21/12/2026 — por quê: na tela Cor não havia nenhum símbolo de play)
 - **Mudança de fluxo de tela:** apresentar a ideia e esperar o aval antes de codar. (regra do usuário, 21/12/2026 — por quê: evitar versões de teste desnecessárias)
 - **Cores:** amarelo = moldura, azul = faixa. Em pé, 9:16 amarelo e 16:9 azul; deitado, inverte (segue o visor). No álbum e na tesoura, a cor segue o arquivo (moldura ou faixa).
 - **Tesoura:** Antes/Depois da marca sempre visível; a margem (3 s, 5 s ou 10 s, padrão 3 s, nos Ajustes) soma no lado oposto da escolha; "Dividir nas marcas" nunca usa margem; nenhum clipe com menos de 1 s.
