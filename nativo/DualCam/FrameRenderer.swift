@@ -69,9 +69,12 @@ final class FrameRenderer {
         }
     }
 
-    func render(_ image: CIImage, crop: CGRect, into output: CVPixelBuffer, size: CGSize, mirror: Bool) {
+    /// `look`: cor aplicada depois do recorte (menos pixels para calcular).
+    func render(_ image: CIImage, crop: CGRect, into output: CVPixelBuffer, size: CGSize, mirror: Bool,
+                look: ((CIImage) -> CIImage)? = nil) {
         CVBufferSetAttachments(output, Self.colorTags as CFDictionary, .shouldPropagate)
-        context.render(compose(image, crop: crop, to: size, mirror: mirror), to: output,
+        let frame = compose(image, crop: crop, to: size, mirror: mirror)
+        context.render(look?(frame) ?? frame, to: output,
                        bounds: CGRect(origin: .zero, size: size), colorSpace: colorSpace)
     }
 }

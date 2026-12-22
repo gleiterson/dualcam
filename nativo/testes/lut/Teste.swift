@@ -143,6 +143,11 @@ struct Teste {
                 let expected = ycc(c + (cube.color(at: c) - c) * Float(intensity)), got = read(output)
                 worst = max(worst, abs(got.x - expected.x), abs(got.y - expected.y), abs(got.z - expected.z))
             }
+            // O caminho da câmera (LUT depois do recorte) dá a mesma cor.
+            let live = buffer([0, 0, 0]), area = CGRect(x: 0, y: 0, width: 64, height: 64), skin: SIMD3<Float> = [0.78, 0.58, 0.47]
+            renderer.render(CIImage(cvPixelBuffer: buffer(skin)), crop: area, into: live, size: area.size, mirror: false, look: filter.apply)
+            let want = ycc(skin + (cube.color(at: skin) - skin) * Float(intensity)), have = read(live)
+            worst = max(worst, abs(have.x - want.x), abs(have.y - want.y), abs(have.z - want.z))
             check(worst <= 3, "cor \(name): diferença de até \(String(format: "%.1f", worst)) em 255")
         }
     }

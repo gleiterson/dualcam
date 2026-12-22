@@ -61,6 +61,7 @@ private struct RecordingPlan {
     let recordBand: Bool
     let angle: CGFloat              // rotação dos arquivos
     let mirror: Bool
+    let look: LutFilter?            // LUT gravada no arquivo; nil = imagem limpa
 }
 
 enum RecordingFiles {
@@ -193,6 +194,39 @@ final class CameraEngine: NSObject, ObservableObject {
     private var livePublishCounter = 0            // liveQueue
     private var liveGuide = false                 // protegido por `lock`
     private var livePan: CGFloat = 0.5            // protegido por `lock`
+
+    // LUT ao vivo. O visor da Apple continua embaixo (foco, rotação e troca de câmera não mudam);
+    // a imagem com LUT vem da mesma segunda saída da guia, que não atrasa.
+    weak var lookView: LiveLookView?
+    private var lookCube: LutCube?                // protegido por `lock`
+    private var lookIntensity = 1.0               // protegido por `lock`
+    private var lookBaked = false                 // protegido por `lock`
+
+    /// `baked`: a cor também vai para o vídeo e a foto; senão, só para o visor. Não muda durante a gravação.
+    @MainActor
+    func setLook(_ cube: LutCube?, intensity: Double, baked: Bool) {
+        guard !isRecording else { return }
+        let active = intensity > 0 ? cube : nil
+        lookView?.setLook(active, intensity: intensity)
+        lock.lock()
+        let was = lookCube != nil
+        lookCube = active; lookIntensity = intensity; lookBaked = baked
+        lock.unlock()
+        if was != (active != nil) { sessionQueue.async { self.updateLiveConnection() } }
+        log("LUT ao vivo: \(active == nil ? "desligada" : "\(Int(intensity * 100))% • \(baked ? "gravada no vídeo" : "só no visor")")")
+    }
+
+    /// Cor que vai para o arquivo; nil = imagem limpa.
+    private func bakedLook() -> LutFilter? {
+        lock.lock(); let cube = lookBaked ? lookCube : nil; let amount = lookIntensity; lock.unlock()
+        return cube.map { LutFilter($0, intensity: amount) }
+    }
+
+    /// A segunda saída só trabalha quando a guia ou a LUT precisam dela. sessionQueue.
+    private func updateLiveConnection() {
+        lock.lock(); let on = liveGuide || lookCube != nil; lock.unlock()
+        liveOutput.connection(with: .video)?.isEnabled = on
+    }
 
     /// Liga/desliga o enquadramento automático (só quando a faixa está sendo usada e destravada).
     func setAutoFrame(_ on: Bool, orientation: HoldOrientation) {
@@ -661,12 +695,12 @@ final class CameraEngine: NSObject, ObservableObject {
             let mode = videoOutput.connection(with: .video)?.preferredVideoStabilizationMode ?? .off
             on = mode == .cinematic || mode == .cinematicExtended
             if connection.isVideoStabilizationSupported { connection.preferredVideoStabilizationMode = .off }
-            connection.isEnabled = on
         }
         lock.lock()
         if on, !liveGuide { livePan = panValue }
         liveGuide = on
         lock.unlock()
+        updateLiveConnection()
         liveFramer.reset()
         log("Guia ao vivo: \(on ? "ligada" : "desligada")")
     }
@@ -1239,12 +1273,14 @@ final class CameraEngine: NSObject, ObservableObject {
         if wantFrame { crops.append((frameFormat, frameFormat == "9:16" ? "vertical_9x16" : "horizontal_16x9", layout.frameRect())) }
         if wantBand { crops.append((bandFormat, bandFormat == "9:16" ? "vertical_9x16" : "horizontal_16x9", layout.bandRect(pan: pan))) }
 
+        let look = bakedLook()
         var images: [(String, String, CGImage)] = []
         for (format, suffix, r) in crops {
             let ciRect = CGRect(x: r.minX, y: image.extent.height - r.maxY, width: r.width, height: r.height)
             var piece = image.cropped(to: ciRect)
             if mirror { piece = piece.oriented(.upMirrored) }
             piece = piece.oriented(CGImagePropertyOrientation(clockwise: angle))
+            if let look { piece = look.apply(piece) }
             if let cg = ciContext.createCGImage(piece, from: piece.extent) {
                 images.append((format, suffix, cg))
             }
@@ -1324,7 +1360,8 @@ final class CameraEngine: NSObject, ObservableObject {
             recordFrame: landscape ? s.mode.recordsHorizontal : s.mode.recordsVertical,
             recordBand: landscape ? s.mode.recordsVertical : s.mode.recordsHorizontal,
             angle: orientation.fileAngle(front: front),
-            mirror: front && s.mirrorFront)
+            mirror: front && s.mirrorFront,
+            look: bakedLook())
         haptic(.light)
         let stamp = RecordingFiles.stamp()
         markers = []
@@ -1893,7 +1930,7 @@ final class CameraEngine: NSObject, ObservableObject {
             track.droppedFrames += 1
             return
         }
-        renderer.render(image, crop: r, into: output, size: track.storedSize, mirror: mirror)
+        renderer.render(image, crop: r, into: output, size: track.storedSize, mirror: mirror, look: plan?.look?.apply)
 
         if track.adaptor.append(output, withPresentationTime: pts) {
             track.appendedFrames += 1
@@ -2165,6 +2202,7 @@ extension CameraEngine: AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureA
         if output === videoOutput {
             handleVideo(sampleBuffer)
         } else if output === liveOutput {
+            lookView?.show(sampleBuffer, mirrored: positionSnapshot == .front)
             handleLiveGuide(sampleBuffer)
         } else if output === audioOutput {
             handleAudio(sampleBuffer, connection: connection)

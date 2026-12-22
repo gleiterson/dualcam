@@ -16,6 +16,7 @@ struct CameraPreview: UIViewRepresentable {
         view.previewLayer.session = engine.session
         view.previewLayer.videoGravity = .resizeAspectFill
         engine.previewLayer = view.previewLayer
+        engine.lookView = view.lookView
         view.engine = engine
         view.installCaptureButtons { secondary in context.coordinator.fire(secondary) }
         return view
@@ -46,9 +47,12 @@ final class PreviewUIView: UIView {
 
     private var observation: NSKeyValueObservation?
     weak var engine: CameraEngine?
+    /// Imagem com LUT, por cima do visor da Apple (que não aceita LUT). Sem LUT, fica escondida.
+    let lookView = LiveLookView()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
+        addSubview(lookView)
         // Quando a sessão troca a conexão (outra câmera), reaplica a rotação.
         observation = previewLayer.observe(\.connection, options: [.new]) { [weak self] _, _ in
             DispatchQueue.main.async { self?.applyRotation() }
@@ -59,6 +63,7 @@ final class PreviewUIView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        lookView.frame = bounds
         applyRotation()
     }
 
