@@ -69,16 +69,6 @@ final class FrameRenderer {
         }
     }
 
-    /// Igual ao `render`, mas não espera a placa de vídeo: dá para adiantar o próximo quadro enquanto ela
-    /// trabalha neste. Antes de usar `output`, chamar `waitUntilCompleted()`.
-    func start(_ image: CIImage, crop: CGRect, into output: CVPixelBuffer, size: CGSize) throws -> CIRenderTask {
-        CVBufferSetAttachments(output, Self.colorTags as CFDictionary, .shouldPropagate)
-        let target = CIRenderDestination(pixelBuffer: output)
-        target.colorSpace = colorSpace
-        return try context.startTask(toRender: compose(image, crop: crop, to: size, mirror: false),
-                                     from: CGRect(origin: .zero, size: size), to: target, at: .zero)
-    }
-
     func render(_ image: CIImage, crop: CGRect, into output: CVPixelBuffer, size: CGSize, mirror: Bool) {
         CVBufferSetAttachments(output, Self.colorTags as CFDictionary, .shouldPropagate)
         context.render(compose(image, crop: crop, to: size, mirror: mirror), to: output,

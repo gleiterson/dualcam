@@ -144,12 +144,6 @@ struct Teste {
                 let expected = ycc(c + (cube.color(at: c) - c) * Float(intensity)), got = read(output)
                 worst = max(worst, abs(got.x - expected.x), abs(got.y - expected.y), abs(got.z - expected.z))
             }
-            // O modo que adianta quadros (salvar) dá exatamente a mesma cor do modo que espera cada um.
-            let one = buffer([0, 0, 0]), two = buffer([0, 0, 0]), square = CGRect(x: 0, y: 0, width: 64, height: 64)
-            let image = filter.apply(CIImage(cvPixelBuffer: buffer(samples[1])))
-            renderer.render(image, crop: square, into: one, size: square.size, mirror: false)
-            let done = (try? renderer.start(image, crop: square, into: two, size: square.size).waitUntilCompleted()) != nil
-            if !done || !close(read(one), read(two), 1.01) { check(false, "cor \(name): adiantar quadros mudou a cor") }
             check(worst <= 3, "cor \(name): diferença de até \(String(format: "%.1f", worst)) em 255")
         }
     }
@@ -330,15 +324,13 @@ struct Teste {
               && LutExporter.instagramBitrate(source: 90_000_000, fps: 60, seconds: 30) == 22_000_000
               && LutExporter.instagramBitrate(source: 44_000_000, fps: 30, seconds: 3600) == 8_000_000, "Instagram: taxa de bits")
 
-        // Tempo de salvar um 4K de 5 s: um quadro por vez (como era) e adiantando quadros.
+        // Tempo de salvar um 4K de 5 s, para comparar entre versões.
         do {
-            let big = folder.appendingPathComponent("4k.mov")
+            let big = folder.appendingPathComponent("4k.mov"), dst = folder.appendingPathComponent("4k-cor.mov")
             try await record(big, codec: .hevc, size: CGSize(width: 3840, height: 2160))
-            for ahead in [1, 3, 1, 3] {
-                let dst = folder.appendingPathComponent("4k-\(ahead).mov"), begin = Date()
-                try await LutExporter.export(AVURLAsset(url: big), to: dst, lut: LutFilter(Lut.builtIn[0].cube), ahead: ahead) { _ in }
-                print("ok tempo 4K, \(ahead) quadro(s) por vez: \(String(format: "%.2f", Date().timeIntervalSince(begin))) s")
-            }
+            let begin = Date()
+            try await LutExporter.export(AVURLAsset(url: big), to: dst, lut: LutFilter(Lut.builtIn[0].cube)) { _ in }
+            print("ok tempo de salvar 5 s em 4K: \(String(format: "%.2f", Date().timeIntervalSince(begin))) s")
         } catch { print("::warning::LUT: sem medida em 4K neste Mac (\(error.localizedDescription))") }
 
         // Cancelar não pode travar nem deixar arquivo.

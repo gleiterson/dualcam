@@ -40,13 +40,12 @@ enum LutExporter {
         return Int(max(min(wanted, 280_000_000 * 8 / max(seconds, 1)), 8_000_000))
     }
 
-    /// `ahead`: quadros em andamento ao mesmo tempo na placa de vídeo (1 = espera cada um terminar).
-    static func export(_ asset: AVAsset, to dst: URL, lut: LutFilter, output: Output = .same, ahead: Int = 3,
+    static func export(_ asset: AVAsset, to dst: URL, lut: LutFilter, output: Output = .same,
                        progress: @escaping @Sendable (Double) -> Void) async throws {
         let stop = StopFlag()
         do {
             try await withTaskCancellationHandler {
-                try await run(asset, to: dst, lut: lut, format: output, ahead: ahead, stop: stop, progress: progress)
+                try await run(asset, to: dst, lut: lut, format: output, stop: stop, progress: progress)
             } onCancel: { stop.set() }
         } catch {
             try? FileManager.default.removeItem(at: dst)
@@ -70,7 +69,7 @@ enum LutExporter {
         }
     }
 
-    private static func run(_ asset: AVAsset, to dst: URL, lut: LutFilter, format: Output, ahead: Int, stop: StopFlag,
+    private static func run(_ asset: AVAsset, to dst: URL, lut: LutFilter, format: Output, stop: StopFlag,
                             progress: @escaping @Sendable (Double) -> Void) async throws {
         guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw Failure.noVideo }
         let (size, transform, rate) = try await track.load(.naturalSize, .preferredTransform, .estimatedDataRate)
@@ -151,23 +150,16 @@ enum LutExporter {
         let renderer = FrameRenderer()
         let frame = CGRect(origin: .zero, size: size)
         var lastReport = 0.0
-        // Quadros já entregues à placa de vídeo, na ordem. `sample` fica guardado até ela terminar de ler.
-        var waiting: [(task: CIRenderTask, output: CVPixelBuffer, time: CMTime, sample: CMSampleBuffer)] = []
-        var ended = false
         let videoStep: () -> Bool = {
-            while !ended, waiting.count < max(ahead, 1) {
-                guard let sample = videoOut.copyNextSampleBuffer() else { ended = true; break }
-                guard let source = CMSampleBufferGetImageBuffer(sample) else { continue }
-                guard let pool = adaptor.pixelBufferPool else { stop.set(); return false }
-                var output: CVPixelBuffer?
-                CVPixelBufferPoolCreatePixelBuffer(nil, pool, &output)
-                guard let output, let task = try? renderer.start(lut.apply(CIImage(cvPixelBuffer: source)), crop: frame,
-                                                                 into: output, size: target) else { stop.set(); return false }
-                waiting.append((task, output, CMSampleBufferGetPresentationTimeStamp(sample), sample))
-            }
-            guard !waiting.isEmpty else { return false }
-            let (task, output, time, _) = waiting.removeFirst()
-            guard (try? task.waitUntilCompleted()) != nil else { stop.set(); return false }
+            guard let sample = videoOut.copyNextSampleBuffer() else { return false }
+            guard let source = CMSampleBufferGetImageBuffer(sample) else { return true }
+            guard let pool = adaptor.pixelBufferPool else { return false }
+            var output: CVPixelBuffer?
+            CVPixelBufferPoolCreatePixelBuffer(nil, pool, &output)
+            guard let output else { stop.set(); return false }
+            let time = CMSampleBufferGetPresentationTimeStamp(sample)
+            // Um quadro por vez: adiantar quadros não ganhou tempo e trocou quadro de lugar (teste de 21/12/2026).
+            renderer.render(lut.apply(CIImage(cvPixelBuffer: source)), crop: frame, into: output, size: target, mirror: false)
             guard adaptor.append(output, withPresentationTime: time) else { return false }
             let done = min(CMTimeGetSeconds(time) / duration, 1)
             if done - lastReport >= 0.01 { lastReport = done; progress(done) }
