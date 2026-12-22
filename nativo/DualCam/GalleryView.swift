@@ -137,6 +137,7 @@ struct AssetViewer: View {
     @State private var shareItems: [URL] = []
     @State private var preparingShare = false
     @State private var jumpNotice: String?
+    @State private var showColor = false
 
     var body: some View {
         NavigationStack {
@@ -195,6 +196,16 @@ struct AssetViewer: View {
             .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { Button("Fechar") { dismiss() } }
+                if asset.mediaType == .video {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            player?.pause()
+                            showColor = true
+                        } label: { Image(systemName: "camera.filters") }
+                        .accessibilityLabel("Cor")
+                        .disabled(working || player == nil)
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         if let sibling {
@@ -256,6 +267,7 @@ struct AssetViewer: View {
             if let name { sibling = await Self.findSibling(of: asset, name: name) }
         }
         .interactiveDismissDisabled(working)
+        .fullScreenCover(isPresented: $showColor) { ColorView(asset: asset, sibling: sibling) }
         .sheet(isPresented: Binding(get: { !shareItems.isEmpty }, set: { if !$0 { shareItems = [] } }),
                onDismiss: discardCuts) {
             ShareSheet(items: shareItems)

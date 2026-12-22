@@ -53,6 +53,11 @@ jobs:
           swiftc -O DualCam/FrameRenderer.swift DualCam/TrackWriter.swift DualCam/TakeFiles.swift testes/gravacao/main.swift -o /tmp/teste-gravacao
           /tmp/teste-gravacao
 
+      - name: Teste das LUTs (leitura de .cube, cor e cópia do vídeo)
+        run: |
+          swiftc -O -parse-as-library DualCam/FrameRenderer.swift DualCam/TrackWriter.swift DualCam/Lut.swift DualCam/LutExport.swift testes/lut/Teste.swift -o /tmp/teste-lut
+          /tmp/teste-lut
+
       - name: Instalar XcodeGen
         run: brew install xcodegen
 
