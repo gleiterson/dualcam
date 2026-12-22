@@ -138,10 +138,7 @@ struct AssetViewer: View {
     @State private var preparingShare = false
     @State private var jumpNotice: String?
     @State private var showColor = false
-    @State private var instagram: Task<Void, Never>?
-    @State private var instagramProgress = 0.0
     @State private var instagramError: String?
-    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         NavigationStack {
@@ -253,15 +250,7 @@ struct AssetViewer: View {
             // O outro formato do mesmo take: para "Ver o 16:9" e para cortar os dois.
             if let name { sibling = await Self.findSibling(of: asset, name: name) }
         }
-        .interactiveDismissDisabled(working || instagram != nil)
-        .overlay { if instagram != nil { instagramOverlay } }
-        .onChange(of: scenePhase) { _, phase in
-            // O iOS não deixa usar a placa de vídeo com o app em segundo plano.
-            if phase == .background, let instagram {
-                instagram.cancel()
-                instagramError = "Parou porque o app foi para segundo plano."
-            }
-        }
+        .interactiveDismissDisabled(working)
         .alert("Instagram", isPresented: Binding(get: { instagramError != nil }, set: { if !$0 { instagramError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -327,11 +316,11 @@ struct AssetViewer: View {
                     .background(RoundedRectangle(cornerRadius: 14).fill(Color.dcAmber))
             }
             .buttonStyle(.plain)
-            .accessibilityHint("Prepara o vídeo e abre o compartilhar")
+            .accessibilityHint("Abre este vídeo no Instagram")
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 10)
-        .disabled(working || preparingShare || instagram != nil)
+        .disabled(working || preparingShare)
     }
 
     private func barButton(_ title: String, icon: String, busy: Bool = false, action: @escaping () -> Void) -> some View {
@@ -363,37 +352,14 @@ struct AssetViewer: View {
     }
 
     /// Prepara e já abre o compartilhar. O arquivo é apagado quando a folha fecha.
+    /// Abre o Instagram já com este vídeo, sem o compartilhar do iPhone e sem criar cópia.
+    /// O endereço não é documentado pela Meta: se falhar, o botão Enviar continua servindo.
     private func sendToInstagram() {
-        guard instagram == nil else { return }
         player?.pause()
-        instagramProgress = 0
-        UIApplication.shared.isIdleTimerDisabled = true
-        instagram = Task {
-            do {
-                let url = try await InstagramVideo.make(from: asset) { p in
-                    Task { @MainActor in instagramProgress = max(instagramProgress, p) }
-                }
-                lastCuts = [url]
-                shareItems = [url]
-            } catch {
-                if !(error is CancellationError) {
-                    log("ERRO Instagram: \(error.localizedDescription)")
-                    instagramError = "Não consegui preparar o vídeo: \(error.localizedDescription)."
-                }
-            }
-            UIApplication.shared.isIdleTimerDisabled = false
-            instagram = nil
-        }
-    }
-
-    private var instagramOverlay: some View {
-        ZStack {
-            Color.black.opacity(0.7).ignoresSafeArea()
-            VStack(spacing: 14) {
-                ProgressView(value: instagramProgress).frame(width: 200)
-                Text("Preparando \(Int(instagramProgress * 100))%").foregroundStyle(.white).monospacedDigit()
-                Button("Cancelar") { instagram?.cancel() }.buttonStyle(.bordered).tint(.white)
-            }
+        guard let url = URL(string: "instagram://library?LocalIdentifier=\(asset.localIdentifier)") else { return }
+        UIApplication.shared.open(url) { opened in
+            log("Instagram: \(opened ? "aberto direto" : "não abriu")")
+            if !opened { instagramError = "Não consegui abrir o Instagram. Confira se ele está instalado neste iPhone." }
         }
     }
 

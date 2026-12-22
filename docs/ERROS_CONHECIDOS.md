@@ -32,6 +32,7 @@ e **falha o build** se o erro voltar.
 - **Regra geral:** o que já foi aprovado é a referência; ao corrigir outra coisa, não alterar junto, comparar com a versão aprovada e validar antes de publicar. Só dizer "voltou ao que era" depois de o IPA aprovado e o novo serem testados na mesma condição (em pé/deitado, câmera, estabilização). (regra do usuário, 15/12/2026, reforçada no mesmo dia — por quê: o rastreio aprovado piorou e o código igual não trouxe o comportamento de volta)
 
 - **Ações principais visíveis:** botão com ícone e nome, um toque até o resultado; nada importante escondido em ícone sem nome ou submenu. (regra do usuário, 21/12/2026 — por quê: "Para o Instagram" dentro de Enviar pedia dois toques e ninguém acharia)
+- **Botão com nome de um app abre esse app direto:** nunca passa pelo compartilhar do iPhone, onde a pessoa teria de escolher o mesmo app de novo. (regra do usuário, 21/12/2026 — por quê: o botão Instagram pedia Instagram duas vezes e ficava inútil)
 - **Mudança de fluxo de tela:** apresentar a ideia e esperar o aval antes de codar. (regra do usuário, 21/12/2026 — por quê: evitar versões de teste desnecessárias)
 - **Cores:** amarelo = moldura, azul = faixa. Em pé, 9:16 amarelo e 16:9 azul; deitado, inverte (segue o visor). No álbum e na tesoura, a cor segue o arquivo (moldura ou faixa).
 - **Tesoura:** Antes/Depois da marca sempre visível; a margem (3 s, 5 s ou 10 s, padrão 3 s, nos Ajustes) soma no lado oposto da escolha; "Dividir nas marcas" nunca usa margem; nenhum clipe com menos de 1 s.
