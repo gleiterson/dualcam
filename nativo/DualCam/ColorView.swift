@@ -8,8 +8,8 @@ struct ColorView: View {
     let asset: PHAsset
     /// O outro formato do mesmo take.
     let sibling: PHAsset?
-    /// O vídeo foi alterado no lugar.
-    var onReplace: () -> Void = {}
+    /// O vídeo foi alterado no lugar (com o aviso para mostrar).
+    var onReplace: (String) -> Void = { _ in }
 
     @EnvironmentObject private var purchases: Purchases
     @Environment(\.dismiss) private var dismiss
@@ -24,7 +24,14 @@ struct ColorView: View {
     @State private var selectedID: String?
     @State private var intensity = 1.0
     @State private var comparing = false
-    @AppStorage("flowtake.colorBoth") private var both = false
+    /// Começa sempre só no vídeo aberto: os dois formatos é escolha de cada vez.
+    @State private var both = false
+    @AppStorage("flowtake.lastLut") private var lastLut = ""
+    @AppStorage("flowtake.lastLutIntensity") private var lastIntensity = 1.0
+    /// O que estava escolhido ao abrir (ou na última cópia salva).
+    @State private var startID: String?
+    @State private var startIntensity = 1.0
+    @State private var askDiscard = false
 
     @State private var showImporter = false
     @State private var showPaywall = false
@@ -72,7 +79,9 @@ struct ColorView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) { Button("Fechar") { dismiss() } }
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Fechar") { if hasChanges { askDiscard = true } else { dismiss() } }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         if purchases.hasEverything { showImporter = true } else { openPaywall() }
@@ -109,6 +118,12 @@ struct ColorView: View {
                 if selectedID == lut.id { selectedID = nil }
             }
             Button("Cancelar", role: .cancel) {}
+        }
+        .alert("Descartar a cor?", isPresented: $askDiscard) {
+            Button("Descartar", role: .destructive) { dismiss() }
+            Button("Continuar editando", role: .cancel) {}
+        } message: {
+            Text("A escolha ainda não foi salva.")
         }
         .alert("Salvar", isPresented: $askHow) {
             Button(both && sibling != nil ? "Substituir os dois vídeos" : "Substituir este vídeo") { save(.replace) }
@@ -182,6 +197,16 @@ struct ColorView: View {
             .disabled(!canSave)
             .opacity(canSave ? 1 : 0.4)
         }
+    }
+
+    private var hasChanges: Bool {
+        if selectedID == nil { return current != nil }
+        return selectedID != startID || intensity != startIntensity
+    }
+
+    private func remember() {
+        startID = selectedID
+        startIntensity = intensity
     }
 
     private var canSave: Bool {
@@ -278,7 +303,12 @@ struct ColorView: View {
             current = edit
             selectedID = edit.lut
             intensity = edit.intensity
+        } else if selectedID == nil, let last = luts.first(where: { $0.id == lastLut }), !locked(last) {
+            // Vídeo sem cor: já abre com a última LUT usada.
+            selectedID = last.id
+            intensity = lastIntensity
         }
+        remember()
         let item = AVPlayerItem(asset: source), filter = preview
         _ = try? await source.load(.tracks, .duration)
         let made = await Task.detached(priority: .userInitiated) { () -> AVVideoComposition in
@@ -374,16 +404,19 @@ struct ColorView: View {
                 switch destination {
                 case .revert:
                     try await PhotoLibrary.revert(sources.map(PhotoLibrary.fresh))
-                    finishReplacing()
+                    finishReplacing("Original de volta")
                 case .replace:
                     guard let lut else { break }
                     try await replace(sources, lut: lut, intensity: amount)
                     log("Cor aplicada no lugar: \(lut.name) \(Int(amount * 100))% • \(sources.count) vídeo(s)")
-                    finishReplacing()
+                    keep(lut, amount)
+                    finishReplacing(sources.count > 1 ? "Cor aplicada nos dois vídeos" : "Cor aplicada")
                 case .copy:
                     guard let lut else { break }
                     let files = try await copy(sources, lut: lut, intensity: amount)
                     saved = files
+                    keep(lut, amount)
+                    remember()
                     message = files.count == 1 ? "Cópia salva no álbum FlowTake." : "2 cópias salvas no álbum FlowTake."
                 }
             } catch {
@@ -399,8 +432,13 @@ struct ColorView: View {
         }
     }
 
-    private func finishReplacing() {
-        onReplace()
+    private func keep(_ lut: Lut, _ amount: Double) {
+        lastLut = lut.id
+        lastIntensity = amount
+    }
+
+    private func finishReplacing(_ notice: String) {
+        onReplace(notice)
         dismiss()
     }
 

@@ -246,7 +246,7 @@ struct ColorEdit: Codable {
     var name: String
     var intensity: Double
 
-    private static let format = "com.gleiterson.flowtake.cor"
+    static let format = "com.gleiterson.flowtake.cor"
     private static let version = "1"
 
     init(lut: String, name: String, intensity: Double) {
@@ -282,10 +282,15 @@ struct Take: Identifiable {
         guard let n = names.values.first else { return 0 }
         return MarkerStore.markers(forFilename: n).count
     }
-    /// "Cor" na cópia com LUT; "Clipe", "Parte" ou "Trecho" quando o take saiu da tesoura.
+    /// "Cor" se algum vídeo tem LUT do app (no lugar ou em cópia), e o tipo de corte.
+    var tags: [String] {
+        let colored = names.values.contains { $0.contains("_cor") }
+            || assets.contains { $0.adjustmentFormatIdentifier == ColorEdit.format }
+        return (colored ? ["Cor"] : []) + [cutKind].compactMap { $0 }
+    }
+    /// "Clipe", "Parte" ou "Trecho" quando o take saiu da tesoura.
     var cutKind: String? {
         guard let n = names.values.first else { return nil }
-        if n.contains("_cor") { return "Cor" }
         if n.contains("_clipe_") { return "Clipe" }
         if n.contains("_parte") { return "Parte" }
         if n.contains("_trecho_") { return "Trecho" }

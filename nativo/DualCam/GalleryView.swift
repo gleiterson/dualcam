@@ -162,13 +162,11 @@ struct AssetViewer: View {
                                             .allowsHitTesting(false)
                                     }
                                 }
-                            HStack(spacing: 0) {
-                                if !marks.isEmpty { cutMenu.padding(.leading, 16) }
-                                MarkerChips(markers: marks, tint: tint) { t in
-                                    player.seek(to: MarkerChips.seekTime(for: t))
-                                    player.play()
-                                }
+                            MarkerChips(markers: marks, tint: tint) { t in
+                                player.seek(to: MarkerChips.seekTime(for: t))
+                                player.play()
                             }
+                            actionBar
                         }
                         .overlay {
                             if working {
@@ -200,16 +198,6 @@ struct AssetViewer: View {
             .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { Button("Fechar") { dismiss() } }
-                if asset.mediaType == .video {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button {
-                            player?.pause()
-                            showColor = true
-                        } label: { Image(systemName: "camera.filters") }
-                        .accessibilityLabel("Cor")
-                        .disabled(working || player == nil)
-                    }
-                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         if let sibling {
@@ -227,21 +215,15 @@ struct AssetViewer: View {
                     .accessibilityLabel("Mais opções")
                     .disabled(working)
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    // O original só é copiado quando a pessoa toca em Enviar (vídeos 4K pesam GBs).
-                    if preparingShare {
-                        ProgressView()
-                    } else if asset.mediaType == .video {
-                        Menu {
-                            Button { sendToInstagram() } label: { Label("Para o Instagram (1080p)", systemImage: "camera") }
-                            Button { sendAsIs() } label: { Label("Vídeo completo", systemImage: "film") }
-                        } label: { Image(systemName: "square.and.arrow.up") }
-                        .accessibilityLabel("Enviar")
-                        .disabled(working || instagram != nil)
-                    } else {
-                        Button { sendAsIs() } label: { Image(systemName: "square.and.arrow.up") }
-                        .accessibilityLabel("Enviar")
-                        .disabled(working)
+                // No vídeo, Enviar fica na barra de baixo.
+                if asset.mediaType != .video {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        if preparingShare {
+                            ProgressView()
+                        } else {
+                            Button { sendAsIs() } label: { Image(systemName: "square.and.arrow.up") }
+                                .accessibilityLabel("Enviar")
+                        }
                     }
                 }
             }
@@ -286,9 +268,14 @@ struct AssetViewer: View {
             Text(instagramError ?? "")
         }
         .fullScreenCover(isPresented: $showColor) {
-            ColorView(asset: asset, sibling: sibling) {
+            ColorView(asset: asset, sibling: sibling) { notice in
                 // O vídeo mudou no lugar: mostra a versão nova.
-                Task { player?.replaceCurrentItem(with: await PhotoLibrary.playerItem(for: asset)) }
+                Task {
+                    player?.replaceCurrentItem(with: await PhotoLibrary.playerItem(for: asset))
+                    withAnimation { jumpNotice = notice }
+                    try? await Task.sleep(for: .seconds(2.5))
+                    withAnimation { if jumpNotice == notice { jumpNotice = nil } }
+                }
             }
         }
         .sheet(isPresented: Binding(get: { !shareItems.isEmpty }, set: { if !$0 { shareItems = [] } }),
@@ -314,6 +301,55 @@ struct AssetViewer: View {
         } message: {
             Text(resultText ?? "")
         }
+    }
+
+    // MARK: Barra de ações
+
+    /// O que se faz com o vídeo, com nome e a um toque (docs/ERROS_CONHECIDOS.md, comportamentos aprovados).
+    private var actionBar: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                barButton("Cor", icon: "camera.filters") {
+                    player?.pause()
+                    showColor = true
+                }
+                if !marks.isEmpty {
+                    barButton("Cortar", icon: "scissors") { showCuts = true }
+                }
+                // O original só é copiado quando a pessoa toca em Enviar (vídeos 4K pesam GBs).
+                barButton("Enviar", icon: "square.and.arrow.up", busy: preparingShare) { sendAsIs() }
+            }
+            Button { sendToInstagram() } label: {
+                Label("Instagram", systemImage: "camera")
+                    .font(.headline)
+                    .foregroundStyle(.black)
+                    .frame(maxWidth: .infinity, minHeight: 50)
+                    .background(RoundedRectangle(cornerRadius: 14).fill(Color.dcAmber))
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Prepara o vídeo e abre o compartilhar")
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 10)
+        .disabled(working || preparingShare || instagram != nil)
+    }
+
+    private func barButton(_ title: String, icon: String, busy: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                if busy {
+                    ProgressView().frame(height: 22)
+                } else {
+                    Image(systemName: icon).font(.system(size: 18, weight: .semibold)).frame(height: 22)
+                }
+                Text(title).font(.scaled(12, weight: .semibold))
+            }
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity, minHeight: 54)
+            .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.12)))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
     }
 
     // MARK: Enviar
@@ -362,21 +398,6 @@ struct AssetViewer: View {
     }
 
     // MARK: Cortes nas marcas
-
-    private var cutMenu: some View {
-        Button {
-            showCuts = true
-        } label: {
-            Image(systemName: "scissors")
-                .font(.scaled(15, weight: .semibold))
-                .foregroundStyle(.black)
-                .frame(width: 40, height: 32)
-                .background(Capsule().fill(tint))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Cortar nas marcas")
-        .disabled(working)
-    }
 
     /// Lista de cortes (rola, cabe qualquer quantidade de marcas).
     private var cutSheet: some View {
@@ -647,8 +668,8 @@ struct GalleryView: View {
             HStack {
                 Text(take.date, format: .dateTime.day().month().hour().minute())
                     .font(.subheadline.weight(.semibold))
-                if let kind = take.cutKind {
-                    Text(kind)
+                ForEach(take.tags, id: \.self) { tag in
+                    Text(tag)
                         .font(.caption.weight(.bold))
                         .padding(.horizontal, 6).padding(.vertical, 2)
                         .background(Capsule().fill(Color.white.opacity(0.15)))

@@ -9,6 +9,15 @@
 
 ## Etapas
 1. Álbum: LUTs, importação e cópia. Compilada e com teste automático aprovado (21/12/2026); falta testar no aparelho.
-2. "Preparar para Instagram" (1080×1920, até 25 Mbps): primeira versão de teste em Enviar › Para o Instagram, com a cor atual do vídeo e sem criar nada no álbum, H.264 a 16 Mbps (22 em 60 fps). Só vai para a loja se a comparação com o 4K no perfil do usuário mostrar ganho.
+2. "Preparar para Instagram" (1080×1920, até 25 Mbps): primeira versão de teste no botão Instagram da barra do vídeo, com a cor atual do vídeo e sem criar nada no álbum, H.264 a 16 Mbps (22 em 60 fps). Só vai para a loja se a comparação com o 4K no perfil do usuário mostrar ganho.
 3. LUT ao vivo no visor, com "só visualizar" ou "gravar no vídeo". Medir calor e quadros perdidos.
 4. Log 10 bits nos iPhones compatíveis (aparelho de teste: iPhone 17 Pro).
+
+## Tela do vídeo e da cor (aprovado pelo usuário em 21/12/2026)
+- Barra embaixo do vídeo: Cor, Cortar (só com marcas), Enviar e Instagram em destaque. No ⋯ fica só o que é raro.
+- Cor abre com a última LUT salva; a escolha "os dois formatos" existe, mas começa sempre em só um (às vezes a pessoa quer editar só um).
+
+## Radar
+- LUT em fotos.
+- LUT ao vivo na câmera (etapa 3).
+- Cortar sem marcas (aparar começo e fim): estudar e combinar a tela antes de codar.
