@@ -112,7 +112,52 @@ enum PhotoLibrary {
         }
     }
 
+    /// Nome do arquivo gravado. Num vídeo editado o Fotos guarda vários arquivos; vale o do original.
+    static func filename(of asset: PHAsset) -> String? {
+        let all = PHAssetResource.assetResources(for: asset)
+        return (all.first { $0.type == .video || $0.type == .photo } ?? all.first)?.originalFilename
+    }
+
+    /// O mesmo item com os dados de agora (depois de uma edição, o objeto antigo fica desatualizado).
+    static func fresh(_ asset: PHAsset) -> PHAsset {
+        PHAsset.fetchAssets(withLocalIdentifiers: [asset.localIdentifier], options: nil).firstObject ?? asset
+    }
+
+    // MARK: Edição no lugar (o Fotos guarda o original)
+
+    /// Abre o vídeo para editar. Se a cor atual foi posta pelo FlowTake com uma LUT de `known`, vem o
+    /// original e a receita da edição; senão, vem o vídeo como está hoje.
+    static func editingInput(for asset: PHAsset, known: Set<String>) async -> PHContentEditingInput? {
+        let options = PHContentEditingInputRequestOptions()
+        options.isNetworkAccessAllowed = true
+        options.canHandleAdjustmentData = { data in
+            ColorEdit(data).map { known.contains($0.lut) } ?? false
+        }
+        let current = fresh(asset)
+        return await withCheckedContinuation { continuation in
+            current.requestContentEditingInput(with: options) { input, _ in continuation.resume(returning: input) }
+        }
+    }
+
+    /// Troca o conteúdo dos vídeos, tudo numa confirmação só.
+    static func replace(_ edits: [(PHAsset, PHContentEditingOutput)]) async throws {
+        try await PHPhotoLibrary.shared().performChanges {
+            for (asset, output) in edits { PHAssetChangeRequest(for: asset).contentEditingOutput = output }
+        }
+    }
+
+    static func revert(_ assets: [PHAsset]) async throws {
+        try await PHPhotoLibrary.shared().performChanges {
+            for asset in assets { PHAssetChangeRequest(for: asset).revertAssetContentToOriginal() }
+        }
+    }
+
     static func playerItem(for asset: PHAsset) async -> AVPlayerItem? {
+        let asset = fresh(asset)
+        return await playerItem(current: asset)
+    }
+
+    private static func playerItem(current asset: PHAsset) async -> AVPlayerItem? {
         await withCheckedContinuation { continuation in
             let options = PHVideoRequestOptions()
             options.isNetworkAccessAllowed = true
@@ -134,13 +179,24 @@ enum PhotoLibrary {
         }
     }
 
-    /// Copia o original para uma pasta temporária (para enviar por WhatsApp, AirDrop etc.).
+    /// Copia o vídeo ou a foto, como está hoje, para uma pasta temporária (para enviar por WhatsApp, AirDrop etc.).
     static func exportFile(for asset: PHAsset) async -> URL? {
-        guard let resource = PHAssetResource.assetResources(for: asset)
-            .first(where: { $0.type == .video || $0.type == .photo }) else { return nil }
+        let asset = fresh(asset)
+        let all = PHAssetResource.assetResources(for: asset)
+        // Com cor aplicada no lugar, o que vale é a versão editada, com o nome do original.
+        guard let resource = all.first(where: { $0.type == .fullSizeVideo || $0.type == .fullSizePhoto })
+                ?? all.first(where: { $0.type == .video || $0.type == .photo }) else { return nil }
+        var name = filename(of: asset) ?? resource.originalFilename
+        let ext = (resource.originalFilename as NSString).pathExtension
+        if !ext.isEmpty, ext.lowercased() != (name as NSString).pathExtension.lowercased() {
+            name = "\((name as NSString).deletingPathExtension).\(ext.lowercased())"
+        }
+        // Uma pasta por versão: depois de editar, não reaproveita a cópia antiga.
+        let version = String(Int(asset.modificationDate?.timeIntervalSince1970 ?? 0))
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Enviar", isDirectory: true)
+            .appendingPathComponent(version, isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let url = folder.appendingPathComponent(resource.originalFilename)
+        let url = folder.appendingPathComponent(name)
         if FileManager.default.fileExists(atPath: url.path) { return url }
         let options = PHAssetResourceRequestOptions()
         options.isNetworkAccessAllowed = true
@@ -184,6 +240,32 @@ enum PhotoLibrary {
     }
 }
 
+/// Receita da cor aplicada num vídeo do álbum. Fica guardada no Fotos, junto da edição.
+struct ColorEdit: Codable {
+    var lut: String
+    var name: String
+    var intensity: Double
+
+    private static let format = "com.gleiterson.flowtake.cor"
+    private static let version = "1"
+
+    init(lut: String, name: String, intensity: Double) {
+        self.lut = lut
+        self.name = name
+        self.intensity = intensity
+    }
+
+    init?(_ data: PHAdjustmentData?) {
+        guard let data, data.formatIdentifier == Self.format, data.formatVersion == Self.version,
+              let edit = try? JSONDecoder().decode(ColorEdit.self, from: data.data) else { return nil }
+        self = edit
+    }
+
+    func adjustmentData() throws -> PHAdjustmentData {
+        PHAdjustmentData(formatIdentifier: Self.format, formatVersion: Self.version, data: try JSONEncoder().encode(self))
+    }
+}
+
 private final class IDBox: @unchecked Sendable {
     var id: String?
 }
@@ -200,9 +282,10 @@ struct Take: Identifiable {
         guard let n = names.values.first else { return 0 }
         return MarkerStore.markers(forFilename: n).count
     }
-    /// "Cor" na cópia com LUT; "Clipe", "Parte" ou "Trecho" quando o take saiu da tesoura.
+    /// "Cor" na cópia com LUT; "Instagram" na cópia preparada; "Clipe", "Parte" ou "Trecho" quando o take saiu da tesoura.
     var cutKind: String? {
         guard let n = names.values.first else { return nil }
+        if n.contains("_ig") { return "Instagram" }
         if n.contains("_cor") { return "Cor" }
         if n.contains("_clipe_") { return "Clipe" }
         if n.contains("_parte") { return "Parte" }
@@ -233,7 +316,7 @@ final class TakeStore: ObservableObject {
             let list = PhotoLibrary.fetchAssets()
             var names: [String: String] = [:]
             for a in list {
-                if let n = PHAssetResource.assetResources(for: a).first?.originalFilename { names[a.localIdentifier] = n }
+                if let n = PhotoLibrary.filename(of: a) { names[a.localIdentifier] = n }
             }
             return (list, names)
         }.value

@@ -1,8 +1,9 @@
 import AVFoundation
 import CoreImage
+import VideoToolbox
 
-/// Cria uma cópia do vídeo com a LUT aplicada: mesmo tamanho, codec e quadros; o som é copiado sem recomprimir.
-/// O original não é alterado.
+/// Cria outro arquivo do vídeo com a LUT aplicada e os mesmos quadros; o som é copiado sem recomprimir.
+/// O arquivo de origem não é alterado.
 enum LutExporter {
     enum Failure: LocalizedError {
         case noVideo, setup, stopped(String)
@@ -18,12 +19,33 @@ enum LutExporter {
     /// A cópia passa por uma segunda compressão: 30% mais bits que o original para a perda não aparecer.
     static func bitrate(source: Double) -> Int { Int(min(max(source * 1.3, 8_000_000), 200_000_000)) }
 
-    static func export(_ asset: AVAsset, to dst: URL, lut: LutFilter,
+    /// Como sai o arquivo.
+    enum Output {
+        /// Mesmo tamanho e codec do vídeo.
+        case same
+        /// Dentro dos limites que a Meta documenta para Reels (dez/2026): até 1920 px e 25 Mbps, em H.264.
+        case instagram
+    }
+
+    /// Reduz (nunca amplia) para o lado maior caber em 1920.
+    static func instagramSize(_ size: CGSize) -> CGSize {
+        let k = min(1, 1920 / max(size.width, size.height, 1))
+        return CGSize(width: (size.width * k / 2).rounded() * 2, height: (size.height * k / 2).rounded() * 2)
+    }
+
+    /// 16 Mbps a 30 fps e 22 Mbps a 60, menos se o vídeo já é mais leve. Vídeos longos baixam até 8 Mbps
+    /// para tentar caber nos 300 MB.
+    static func instagramBitrate(source: Double, fps: Double, seconds: Double) -> Int {
+        let wanted = min(fps > 40 ? 22_000_000 : 16_000_000, max(source * 1.3, 8_000_000))
+        return Int(max(min(wanted, 280_000_000 * 8 / max(seconds, 1)), 8_000_000))
+    }
+
+    static func export(_ asset: AVAsset, to dst: URL, lut: LutFilter, output: Output = .same,
                        progress: @escaping @Sendable (Double) -> Void) async throws {
         let stop = StopFlag()
         do {
             try await withTaskCancellationHandler {
-                try await run(asset, to: dst, lut: lut, stop: stop, progress: progress)
+                try await run(asset, to: dst, lut: lut, format: output, stop: stop, progress: progress)
             } onCancel: { stop.set() }
         } catch {
             try? FileManager.default.removeItem(at: dst)
@@ -31,7 +53,7 @@ enum LutExporter {
         }
     }
 
-    private static func run(_ asset: AVAsset, to dst: URL, lut: LutFilter, stop: StopFlag,
+    private static func run(_ asset: AVAsset, to dst: URL, lut: LutFilter, format: Output, stop: StopFlag,
                             progress: @escaping @Sendable (Double) -> Void) async throws {
         guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw Failure.noVideo }
         let (size, transform, rate) = try await track.load(.naturalSize, .preferredTransform, .estimatedDataRate)
@@ -61,18 +83,22 @@ enum LutExporter {
         try? FileManager.default.removeItem(at: dst)
         let writer = try AVAssetWriter(outputURL: dst, fileType: dst.pathExtension.lowercased() == "mov" ? .mov : .mp4)
         writer.shouldOptimizeForNetworkUse = true
-        let h264 = formats.first.map { CMFormatDescriptionGetMediaSubType($0) == kCMVideoCodecType_H264 } ?? false
+        let forInstagram = format == .instagram
+        let target = forInstagram ? instagramSize(size) : size
+        let h264 = forInstagram || formats.first.map { CMFormatDescriptionGetMediaSubType($0) == kCMVideoCodecType_H264 } ?? false
         let frameRate = max(Int(fps.rounded()), 1)
         var compression: [String: Any] = [
-            AVVideoAverageBitRateKey: bitrate(source: Double(rate)),
+            AVVideoAverageBitRateKey: forInstagram
+                ? instagramBitrate(source: Double(rate), fps: Double(fps), seconds: duration) : bitrate(source: Double(rate)),
             AVVideoExpectedSourceFrameRateKey: frameRate,
             AVVideoMaxKeyFrameIntervalKey: frameRate
         ]
+        if forInstagram { compression[kVTCompressionPropertyKey_DataRateLimits as String] = [25_000_000 / 8, 1] }     // bytes por segundo
         if h264 { compression[AVVideoProfileLevelKey] = AVVideoProfileLevelH264HighAutoLevel }
         let videoIn = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: h264 ? AVVideoCodecType.h264 : AVVideoCodecType.hevc,
-            AVVideoWidthKey: Int(size.width),
-            AVVideoHeightKey: Int(size.height),
+            AVVideoWidthKey: Int(target.width),
+            AVVideoHeightKey: Int(target.height),
             AVVideoCompressionPropertiesKey: compression,
             AVVideoColorPropertiesKey: [
                 AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
@@ -84,8 +110,8 @@ enum LutExporter {
         videoIn.transform = transform
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: videoIn, sourcePixelBufferAttributes: [
             kCVPixelBufferPixelFormatTypeKey as String: FrameRenderer.pixelFormat,
-            kCVPixelBufferWidthKey as String: Int(size.width),
-            kCVPixelBufferHeightKey as String: Int(size.height),
+            kCVPixelBufferWidthKey as String: Int(target.width),
+            kCVPixelBufferHeightKey as String: Int(target.height),
             kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any]()
         ])
         guard writer.canAdd(videoIn) else { throw Failure.setup }
@@ -115,7 +141,7 @@ enum LutExporter {
             CVPixelBufferPoolCreatePixelBuffer(nil, pool, &output)
             guard let output else { stop.set(); return false }
             let time = CMSampleBufferGetPresentationTimeStamp(sample)
-            renderer.render(lut.apply(CIImage(cvPixelBuffer: source)), crop: frame, into: output, size: size, mirror: false)
+            renderer.render(lut.apply(CIImage(cvPixelBuffer: source)), crop: frame, into: output, size: target, mirror: false)
             guard adaptor.append(output, withPresentationTime: time) else { return false }
             let done = min(CMTimeGetSeconds(time) / duration, 1)
             if done - lastReport >= 0.01 { lastReport = done; progress(done) }

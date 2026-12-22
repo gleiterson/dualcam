@@ -176,7 +176,7 @@ struct Teste {
     }
 
     /// 5 s em que cada quadro é mais claro que o anterior: dá para saber qual quadro é pelo brilho.
-    static func record(_ url: URL, codec: CodecChoice) async throws {
+    static func record(_ url: URL, codec: CodecChoice, size: CGSize = Teste.size) async throws {
         let track = try TrackWriter(name: "teste", url: url, storedSize: size, codec: codec, bitrate: 8_000_000, frameRate: fps,
                                     transform: CGAffineTransform(rotationAngle: .pi / 2),
                                     audioSettings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 48_000, AVNumberOfChannelsKey: 1])
@@ -274,6 +274,25 @@ struct Teste {
                 }
             }
         }
+        // Cópia para o Instagram: cabe em 1920, H.264, mesmos quadros e mesma cor.
+        do {
+            let big = folder.appendingPathComponent("grande.mov"), dst = folder.appendingPathComponent("ig.mp4")
+            try await record(big, codec: .h264, size: CGSize(width: 1440, height: 2560))
+            try await LutExporter.export(AVURLAsset(url: big), to: dst, lut: LutFilter(), output: .instagram) { _ in }
+            let track = try await AVURLAsset(url: dst).loadTracks(withMediaType: .video)[0]
+            let out = try await track.load(.naturalSize), codec = try await track.load(.formatDescriptions)[0]
+            check(out == CGSize(width: 1080, height: 1920) && CMFormatDescriptionGetMediaSubType(codec) == kCMVideoCodecType_H264,
+                  "Instagram: \(Int(out.width))×\(Int(out.height)) em H.264")
+            let na = try await frames(big), nb = try await frames(dst)
+            check(na == nb, "Instagram: quadros \(na) → \(nb)")
+            let x = try await brightness(big, at: 2.5), y = try await brightness(dst, at: 2.5)
+            check(abs(x - y) <= 2, "Instagram: brilho \(Int(x)) → \(Int(y))")
+        }
+        check(LutExporter.instagramSize(CGSize(width: 1080, height: 1920)) == CGSize(width: 1080, height: 1920), "Instagram: não amplia")
+        check(LutExporter.instagramBitrate(source: 44_000_000, fps: 30, seconds: 30) == 16_000_000
+              && LutExporter.instagramBitrate(source: 90_000_000, fps: 60, seconds: 30) == 22_000_000
+              && LutExporter.instagramBitrate(source: 44_000_000, fps: 30, seconds: 3600) == 8_000_000, "Instagram: taxa de bits")
+
         // Cancelar não pode travar nem deixar arquivo.
         let source = folder.appendingPathComponent("H.264.mov"), dst = folder.appendingPathComponent("cancelado.mp4")
         let task = Task { try await LutExporter.export(AVURLAsset(url: source), to: dst, lut: LutFilter(Lut.builtIn[0].cube)) { _ in } }

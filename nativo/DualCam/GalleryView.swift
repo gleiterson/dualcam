@@ -105,7 +105,7 @@ struct AssetThumbnail: View {
             }
         }
         .clipped()
-        .task(id: asset.localIdentifier) {
+        .task(id: "\(asset.localIdentifier) \(asset.modificationDate?.timeIntervalSince1970 ?? 0)") {
             image = await PhotoLibrary.thumbnail(for: asset, side: side)
         }
     }
@@ -137,7 +137,7 @@ struct AssetViewer: View {
     @State private var shareItems: [URL] = []
     @State private var preparingShare = false
     @State private var jumpNotice: String?
-    @State private var showColor = false
+    @State private var colorPurpose: ColorView.Purpose?
 
     var body: some View {
         NavigationStack {
@@ -200,7 +200,7 @@ struct AssetViewer: View {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button {
                             player?.pause()
-                            showColor = true
+                            colorPurpose = .color
                         } label: { Image(systemName: "camera.filters") }
                         .accessibilityLabel("Cor")
                         .disabled(working || player == nil)
@@ -208,6 +208,13 @@ struct AssetViewer: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
+                        if asset.mediaType == .video {
+                            Button {
+                                player?.pause()
+                                colorPurpose = .instagram
+                            } label: { Label("Preparar para Instagram", systemImage: "camera") }
+                            .disabled(player == nil)
+                        }
                         if let sibling {
                             Button {
                                 onOpen?(sibling)
@@ -242,7 +249,7 @@ struct AssetViewer: View {
             }
         }
         .task {
-            let name = PHAssetResource.assetResources(for: asset).first?.originalFilename
+            let name = PhotoLibrary.filename(of: asset)
             if let name { tint = MarkerStore.color(forFilename: name) }
             if asset.mediaType == .video {
                 if let name {
@@ -267,7 +274,12 @@ struct AssetViewer: View {
             if let name { sibling = await Self.findSibling(of: asset, name: name) }
         }
         .interactiveDismissDisabled(working)
-        .fullScreenCover(isPresented: $showColor) { ColorView(asset: asset, sibling: sibling) }
+        .fullScreenCover(item: $colorPurpose) { purpose in
+            ColorView(asset: asset, sibling: sibling, purpose: purpose) {
+                // O vídeo mudou no lugar: mostra a versão nova.
+                Task { player?.replaceCurrentItem(with: await PhotoLibrary.playerItem(for: asset)) }
+            }
+        }
         .sheet(isPresented: Binding(get: { !shareItems.isEmpty }, set: { if !$0 { shareItems = [] } }),
                onDismiss: discardCuts) {
             ShareSheet(items: shareItems)
@@ -484,7 +496,7 @@ struct AssetViewer: View {
         return await Task.detached(priority: .userInitiated) {
             PhotoLibrary.fetchAssets().first { other in
                 guard other.localIdentifier != id, other.mediaType == mediaType,
-                      let n = PHAssetResource.assetResources(for: other).first?.originalFilename else { return false }
+                      let n = PhotoLibrary.filename(of: other) else { return false }
                 return MarkerStore.key(forFilename: n) == key
             }
         }.value
