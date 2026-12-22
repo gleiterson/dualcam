@@ -134,7 +134,7 @@ struct ColorView: View {
         .fullScreenCover(isPresented: $showPaywall) { PaywallView(purchases: purchases) }
         .sheet(isPresented: Binding(get: { !shareItems.isEmpty }, set: { if !$0 { shareItems = [] } }),
                onDismiss: discardSaved) {
-            ShareSheet(items: shareItems)
+            ShareSheet(items: shareItems) { shareItems = [] }
         }
         .alert("Apagar esta LUT?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                presenting: deleting) { lut in

@@ -118,12 +118,12 @@ enum PhotoLibrary {
         return (all.first { $0.type == .video || $0.type == .photo } ?? all.first)?.originalFilename
     }
 
-    /// O mesmo item com os dados de agora (depois de uma edição, o objeto antigo fica desatualizado).
     /// Tem LUT do app, no lugar ou por ser cópia com cor.
     static func hasColor(_ asset: PHAsset, name: String?) -> Bool {
         name?.contains("_cor") == true || asset.adjustmentFormatIdentifier == ColorEdit.format
     }
 
+    /// O mesmo item com os dados de agora (depois de uma edição, o objeto antigo fica desatualizado).
     static func fresh(_ asset: PHAsset) -> PHAsset {
         PHAsset.fetchAssets(withLocalIdentifiers: [asset.localIdentifier], options: nil).firstObject ?? asset
     }
@@ -205,10 +205,20 @@ enum PhotoLibrary {
         if FileManager.default.fileExists(atPath: url.path) { return url }
         let options = PHAssetResourceRequestOptions()
         options.isNetworkAccessAllowed = true
+        // Copia com outro nome e só troca no fim: um toque repetido nunca pega um arquivo pela metade.
+        let partial = folder.appendingPathComponent("\(UUID().uuidString).parcial")
+        let begin = Date()
         do {
-            try await PHAssetResourceManager.default().writeData(for: resource, toFile: url, options: options)
+            try await PHAssetResourceManager.default().writeData(for: resource, toFile: partial, options: options)
+            if FileManager.default.fileExists(atPath: url.path) {
+                try? FileManager.default.removeItem(at: partial)
+            } else {
+                try FileManager.default.moveItem(at: partial, to: url)
+            }
+            log("Envio: \(name) pronto em \(String(format: "%.1f", Date().timeIntervalSince(begin))) s")
             return url
         } catch {
+            try? FileManager.default.removeItem(at: partial)
             log("ERRO ao preparar envio: \(error.localizedDescription)")
             return nil
         }

@@ -139,6 +139,7 @@ struct AssetViewer: View {
     @State private var jumpNotice: String?
     @State private var showColor = false
     @State private var instagramError: String?
+    @State private var shareFailed = false
 
     var body: some View {
         NavigationStack {
@@ -251,6 +252,7 @@ struct AssetViewer: View {
             if let name { sibling = await Self.findSibling(of: asset, name: name) }
         }
         .interactiveDismissDisabled(working)
+        .shareFailedAlert($shareFailed)
         .alert("Instagram", isPresented: Binding(get: { instagramError != nil }, set: { if !$0 { instagramError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -269,7 +271,7 @@ struct AssetViewer: View {
         }
         .sheet(isPresented: Binding(get: { !shareItems.isEmpty }, set: { if !$0 { shareItems = [] } }),
                onDismiss: discardCuts) {
-            ShareSheet(items: shareItems)
+            ShareSheet(items: shareItems) { shareItems = [] }
         }
         .onDisappear { player?.pause() }
         .sheet(isPresented: $showCuts, onDismiss: {
@@ -346,7 +348,7 @@ struct AssetViewer: View {
     private func sendAsIs() {
         preparingShare = true
         Task {
-            if let url = await PhotoLibrary.exportFile(for: asset) { shareItems = [url] }
+            if let url = await PhotoLibrary.exportFile(for: asset) { shareItems = [url] } else { shareFailed = true }
             preparingShare = false
         }
     }
@@ -557,6 +559,7 @@ struct GalleryView: View {
     @State private var viewing: IdentifiedAsset?
     @State private var sharing: [URL] = []
     @State private var preparingShare: String?
+    @State private var shareFailed = false
     let onChange: () -> Void
 
     var body: some View {
@@ -622,8 +625,9 @@ struct GalleryView: View {
                 }
             }
             .sheet(isPresented: Binding(get: { !sharing.isEmpty }, set: { if !$0 { sharing = [] } })) {
-                ShareSheet(items: sharing)
+                ShareSheet(items: sharing) { sharing = [] }
             }
+            .shareFailedAlert($shareFailed)
         }
         .task { await store.reload() }
         .tint(Color.dcAmber)
@@ -679,24 +683,22 @@ struct GalleryView: View {
                 }
             }
             HStack {
-                // Quem posta no Reels/TikTok quer só o 9:16: escolhe o que enviar.
-                Menu {
-                    if take.sorted.count > 1 {
+                if take.sorted.count > 1 {
+                    // Quem posta no Reels/TikTok quer só o 9:16: escolhe o que enviar.
+                    Menu {
                         ForEach(take.sorted, id: \.localIdentifier) { asset in
                             Button("Enviar só o \(asset.pixelHeight > asset.pixelWidth ? "9:16" : "16:9")") { share(take, only: [asset]) }
                         }
                         Button("Enviar os dois") { share(take, only: take.sorted) }
-                    } else {
-                        Button("Enviar") { share(take, only: take.sorted) }
-                    }
-                } label: {
-                    if preparingShare == take.id {
-                        ProgressView().frame(maxWidth: 90)
-                    } else {
-                        Label("Enviar", systemImage: "square.and.arrow.up").font(.subheadline.weight(.semibold))
-                    }
+                    } label: { sendLabel(take) }
+                    .buttonStyle(.bordered)
+                    .disabled(preparingShare != nil)
+                } else {
+                    // Um arquivo só: vai direto, sem menu.
+                    Button { share(take, only: take.sorted) } label: { sendLabel(take) }
+                        .buttonStyle(.bordered)
+                        .disabled(preparingShare != nil)
                 }
-                .buttonStyle(.bordered)
                 Spacer()
                 Button(role: .destructive) {
                     Task {
@@ -714,7 +716,20 @@ struct GalleryView: View {
         .padding(.vertical, 6)
     }
 
+    @ViewBuilder
+    private func sendLabel(_ take: Take) -> some View {
+        if preparingShare == take.id {
+            HStack(spacing: 8) {
+                ProgressView()
+                Text("Preparando…").font(.subheadline.weight(.semibold))
+            }
+        } else {
+            Label("Enviar", systemImage: "square.and.arrow.up").font(.subheadline.weight(.semibold))
+        }
+    }
+
     private func share(_ take: Take, only assets: [PHAsset]) {
+        guard preparingShare == nil else { return }
         preparingShare = take.id
         Task {
             var urls: [URL] = []
@@ -722,7 +737,7 @@ struct GalleryView: View {
                 if let url = await PhotoLibrary.exportFile(for: asset) { urls.append(url) }
             }
             preparingShare = nil
-            sharing = urls
+            if urls.count == assets.count { sharing = urls } else { shareFailed = true }
         }
     }
 }
@@ -730,10 +745,29 @@ struct GalleryView: View {
 /// Folha de compartilhamento do iOS (WhatsApp, AirDrop, Salvar em Arquivos…).
 struct ShareSheet: UIViewControllerRepresentable {
     let items: [URL]
+    /// Terminou ou foi fechada. Sem isso a tela acha que a folha continua aberta e o próximo toque não faz nada.
+    let onDone: () -> Void
+
     func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: items, applicationActivities: nil)
+        let controller = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        controller.completionWithItemsHandler = { activity, completed, _, _ in
+            // Desistiu dentro de um app: a folha continua aberta para escolher outro.
+            if completed || activity == nil { DispatchQueue.main.async(execute: onDone) }
+        }
+        return controller
     }
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
+
+extension View {
+    /// Falha ao preparar o envio sempre avisa: um toque nunca termina sem resposta.
+    func shareFailedAlert(_ shown: Binding<Bool>) -> some View {
+        alert("Não consegui preparar o envio", isPresented: shown) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Confira se há espaço livre no iPhone e tente de novo.")
+        }
+    }
 }
 
 struct IdentifiedURL: Identifiable {
