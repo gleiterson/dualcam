@@ -34,5 +34,11 @@ if grep -n "32BGRA" DualCam/TrackWriter.swift || ! grep -q "lanczosScaleTransfor
   falhou=1
 fi
 
+# E16: a caixa do confirmationDialog flutua, transparente, por cima dos botões. Usar .alert (meio da tela).
+if grep -rn "confirmationDialog" DualCam --include=*.swift; then
+  echo "::error::E16 — pergunta de decisão usa .alert, não confirmationDialog (docs/ERROS_CONHECIDOS.md)."
+  falhou=1
+fi
+
 [ $falhou -eq 0 ] && echo "Regras do projeto: OK"
 exit $falhou

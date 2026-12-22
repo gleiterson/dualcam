@@ -53,6 +53,22 @@ enum LutExporter {
         }
     }
 
+    /// O arquivo novo existe duas vezes por um instante (no app e no Fotos ou no app que recebe).
+    static func checkSpace(for source: AVAsset, output: Output) async throws {
+        guard let track = try await source.loadTracks(withMediaType: .video).first else { return }
+        let (rate, fps) = try await track.load(.estimatedDataRate, .nominalFrameRate)
+        let seconds = CMTimeGetSeconds(try await source.load(.duration))
+        let bits = output == .instagram ? instagramBitrate(source: Double(rate), fps: Double(fps), seconds: seconds)
+            : bitrate(source: Double(rate))
+        let needed = Int64(Double(bits) / 8 * seconds * 2 + 200_000_000)
+        let free = try FileManager.default.temporaryDirectory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+            .volumeAvailableCapacityForImportantUsage
+        if let free, free < needed {
+            let text = ByteCountFormatter.string(fromByteCount: needed, countStyle: .file)
+            throw Failure.stopped("falta espaço no iPhone (precisa de \(text) livres)")
+        }
+    }
+
     private static func run(_ asset: AVAsset, to dst: URL, lut: LutFilter, format: Output, stop: StopFlag,
                             progress: @escaping @Sendable (Double) -> Void) async throws {
         guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw Failure.noVideo }

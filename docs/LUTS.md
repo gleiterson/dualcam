@@ -9,6 +9,6 @@
 
 ## Etapas
 1. Álbum: LUTs, importação e cópia. Compilada e com teste automático aprovado (21/12/2026); falta testar no aparelho.
-2. "Preparar para Instagram" (1080×1920, até 25 Mbps): primeira versão de teste no menu ⋯ do vídeo, H.264 a 16 Mbps (22 em 60 fps). Só vai para a loja se a comparação com o 4K no perfil do usuário mostrar ganho.
+2. "Preparar para Instagram" (1080×1920, até 25 Mbps): primeira versão de teste em Enviar › Para o Instagram, com a cor atual do vídeo e sem criar nada no álbum, H.264 a 16 Mbps (22 em 60 fps). Só vai para a loja se a comparação com o 4K no perfil do usuário mostrar ganho.
 3. LUT ao vivo no visor, com "só visualizar" ou "gravar no vídeo". Medir calor e quadros perdidos.
 4. Log 10 bits nos iPhones compatíveis (aparelho de teste: iPhone 17 Pro).

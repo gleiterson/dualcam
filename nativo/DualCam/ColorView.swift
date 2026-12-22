@@ -4,17 +4,10 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// Cor de um vídeo do álbum: escolhe a LUT, ajusta a intensidade e salva no lugar ou numa cópia.
-/// Também prepara a cópia para o Instagram (com ou sem LUT).
 struct ColorView: View {
-    enum Purpose: String, Identifiable {
-        case color, instagram
-        var id: String { rawValue }
-    }
-
     let asset: PHAsset
     /// O outro formato do mesmo take.
     let sibling: PHAsset?
-    var purpose: Purpose = .color
     /// O vídeo foi alterado no lugar.
     var onReplace: () -> Void = {}
 
@@ -41,7 +34,6 @@ struct ColorView: View {
     @State private var input: PHContentEditingInput?
     /// A cor que este vídeo já tem.
     @State private var current: ColorEdit?
-    @State private var info = ""
 
     @State private var saving: Task<Void, Never>?
     @State private var progress = 0.0
@@ -76,7 +68,7 @@ struct ColorView: View {
             }
             .padding(.bottom, 12)
             .background(Color.black.ignoresSafeArea())
-            .navigationTitle(purpose == .instagram ? "Instagram" : "Cor")
+            .navigationTitle("Cor")
             .navigationBarTitleDisplayMode(.inline)
             .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbar {
@@ -109,21 +101,23 @@ struct ColorView: View {
                onDismiss: discardSaved) {
             ShareSheet(items: shareItems)
         }
-        .confirmationDialog("Apagar esta LUT?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
-                            titleVisibility: .visible, presenting: deleting) { lut in
+        .alert("Apagar esta LUT?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+               presenting: deleting) { lut in
             Button("Apagar \(lut.name)", role: .destructive) {
                 LutLibrary.remove(lut)
                 imported.removeAll { $0.id == lut.id }
                 if selectedID == lut.id { selectedID = nil }
             }
+            Button("Cancelar", role: .cancel) {}
         }
-        .confirmationDialog("Salvar", isPresented: $askHow, titleVisibility: .visible) {
+        .alert("Salvar", isPresented: $askHow) {
             Button(both && sibling != nil ? "Substituir os dois vídeos" : "Substituir este vídeo") { save(.replace) }
             Button("Criar cópia") { save(.copy) }
+            Button("Cancelar", role: .cancel) {}
         } message: {
             Text("Ao substituir, dá para voltar ao original.")
         }
-        .alert(purpose == .instagram ? "Instagram" : "Cor", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
+        .alert("Cor", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
             if !saved.isEmpty { Button("Enviar") { shareItems = saved } }
             Button("OK", role: .cancel) { discardSaved() }
         } message: {
@@ -162,20 +156,15 @@ struct ColorView: View {
             .disabled(selected == nil)
             .opacity(selected == nil ? 0.4 : 1)
 
-            if let sibling, purpose == .color {
+            if let sibling {
                 ChoiceBar(options: [false, true], selection: $both) {
                     $0 ? "\(Self.format(asset)) e \(Self.format(sibling))" : "Só \(Self.format(asset))"
                 }
                 .padding(.horizontal, 16)
             }
-            if purpose == .instagram, !info.isEmpty {
-                Text(info).font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
-            }
             Button {
                 if let lut = selected, locked(lut) {
                     openPaywall()
-                } else if purpose == .instagram {
-                    save(.instagram)
                 } else if selected == nil {
                     save(.revert)
                 } else {
@@ -197,17 +186,14 @@ struct ColorView: View {
 
     private var canSave: Bool {
         guard player != nil else { return false }
-        if purpose == .instagram { return true }
         return selected == nil ? current != nil : intensity > 0
     }
 
     private var saveTitle: String {
-        if purpose == .instagram { return "Salvar e compartilhar" }
         return selected == nil && current != nil ? "Voltar ao original" : "Salvar"
     }
 
     private var saveIcon: String {
-        if purpose == .instagram { return "square.and.arrow.up" }
         return selected == nil && current != nil ? "arrow.uturn.backward" : "square.and.arrow.down"
     }
 
@@ -293,7 +279,6 @@ struct ColorView: View {
             selectedID = edit.lut
             intensity = edit.intensity
         }
-        if purpose == .instagram { info = await Self.instagramInfo(source) }
         let item = AVPlayerItem(asset: source), filter = preview
         _ = try? await source.load(.tracks, .duration)
         let made = await Task.detached(priority: .userInitiated) { () -> AVVideoComposition in
@@ -374,14 +359,14 @@ struct ColorView: View {
         showPaywall = true
     }
 
-    private enum Destination { case replace, copy, instagram, revert }
+    private enum Destination { case replace, copy, revert }
 
     private func save(_ destination: Destination) {
         guard saving == nil else { return }
         player?.pause()
         progress = 0
         leftApp = false
-        let sources = both && purpose == .color ? [asset, sibling].compactMap { $0 } : [asset]
+        let sources = both ? [asset, sibling].compactMap { $0 } : [asset]
         let lut = selected, amount = intensity
         UIApplication.shared.isIdleTimerDisabled = true
         saving = Task {
@@ -396,13 +381,10 @@ struct ColorView: View {
                     log("Cor aplicada no lugar: \(lut.name) \(Int(amount * 100))% • \(sources.count) vídeo(s)")
                     finishReplacing()
                 case .copy:
-                    let files = try await copy(sources, lut: lut, intensity: amount, output: .same)
+                    guard let lut else { break }
+                    let files = try await copy(sources, lut: lut, intensity: amount)
                     saved = files
                     message = files.count == 1 ? "Cópia salva no álbum FlowTake." : "2 cópias salvas no álbum FlowTake."
-                case .instagram:
-                    let files = try await copy(sources, lut: lut, intensity: amount, output: .instagram)
-                    saved = files
-                    shareItems = files
                 }
             } catch {
                 if leftApp {
@@ -423,7 +405,7 @@ struct ColorView: View {
     }
 
     /// Gera o arquivo de cada vídeo, sempre a partir do original quando a cor atual é do FlowTake.
-    private func render(_ sources: [PHAsset], lut: Lut?, intensity: Double, output: LutExporter.Output,
+    private func render(_ sources: [PHAsset], lut: Lut, intensity: Double,
                         to place: (PHAsset, PHContentEditingInput) throws -> URL) async throws {
         let known = Set(luts.map(\.id))
         let total = max(sources.reduce(0) { $0 + $1.duration }, 0.01)
@@ -431,22 +413,22 @@ struct ColorView: View {
         for source in sources {
             guard let input = await PhotoLibrary.editingInput(for: source, known: known),
                   let video = input.audiovisualAsset else { throw LutExporter.Failure.stopped("o vídeo não abriu") }
-            try await checkSpace(for: video)
+            try await LutExporter.checkSpace(for: video, output: .same)
             let url = try place(source, input)
             let start = done, share = source.duration / total, begin = Date()
-            try await LutExporter.export(video, to: url, lut: LutFilter(lut?.cube, intensity: intensity), output: output) { p in
+            try await LutExporter.export(video, to: url, lut: LutFilter(lut.cube, intensity: intensity)) { p in
                 Task { @MainActor in progress = max(progress, start + p * share) }
             }
             withExtendedLifetime(input) {}
             done += share
-            log("Vídeo com cor: \(url.lastPathComponent) • \(lut?.name ?? "sem LUT") \(Int(intensity * 100))% • \(Int(source.duration)) s de vídeo em \(Int(Date().timeIntervalSince(begin))) s")
+            log("Vídeo com cor: \(url.lastPathComponent) • \(lut.name) \(Int(intensity * 100))% • \(Int(source.duration)) s de vídeo em \(Int(Date().timeIntervalSince(begin))) s")
         }
     }
 
     private func replace(_ sources: [PHAsset], lut: Lut, intensity: Double) async throws {
         let recipe = try ColorEdit(lut: lut.id, name: lut.name, intensity: intensity).adjustmentData()
         var edits: [(PHAsset, PHContentEditingOutput)] = []
-        try await render(sources, lut: lut, intensity: intensity, output: .same) { source, input in
+        try await render(sources, lut: lut, intensity: intensity) { source, input in
             let output = PHContentEditingOutput(contentEditingInput: input)
             output.adjustmentData = recipe
             edits.append((PhotoLibrary.fresh(source), output))
@@ -455,13 +437,13 @@ struct ColorView: View {
         try await PhotoLibrary.replace(edits)
     }
 
-    private func copy(_ sources: [PHAsset], lut: Lut?, intensity: Double, output: LutExporter.Output) async throws -> [URL] {
+    private func copy(_ sources: [PHAsset], lut: Lut, intensity: Double) async throws -> [URL] {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Cor", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let tag = (output == .instagram ? "ig" : "cor") + Self.stamp()
+        let tag = "cor" + Self.stamp()
         var files: [URL] = [], names: [(original: String, copy: String)] = []
         do {
-            try await render(sources, lut: lut, intensity: intensity, output: output) { source, _ in
+            try await render(sources, lut: lut, intensity: intensity) { source, _ in
                 let original = PhotoLibrary.filename(of: source) ?? "FlowTake.mp4"
                 let name = Self.copyName(of: original, tag: tag)
                 files.append(folder.appendingPathComponent(name))
@@ -478,32 +460,6 @@ struct ColorView: View {
             MarkerStore.save(MarkerStore.markers(forFilename: n.original), key: MarkerStore.key(forFilename: n.copy))
         }
         return files
-    }
-
-    /// "1080×1920 · cerca de 42 MB"
-    private static func instagramInfo(_ source: AVAsset) async -> String {
-        guard let track = try? await source.loadTracks(withMediaType: .video).first,
-              let (size, transform) = try? await track.load(.naturalSize, .preferredTransform),
-              let (rate, fps) = try? await track.load(.estimatedDataRate, .nominalFrameRate),
-              let duration = try? await source.load(.duration) else { return "" }
-        let out = CGRect(origin: .zero, size: LutExporter.instagramSize(size)).applying(transform)
-        let bits = LutExporter.instagramBitrate(source: Double(rate), fps: Double(fps), seconds: duration.seconds)
-        let bytes = ByteCountFormatter.string(fromByteCount: Int64(Double(bits) / 8 * duration.seconds), countStyle: .file)
-        return "\(Int(out.width.rounded()))×\(Int(out.height.rounded())) · cerca de \(bytes)"
-    }
-
-    /// O arquivo novo existe duas vezes por um instante: no app e no Fotos.
-    private func checkSpace(for source: AVAsset) async throws {
-        guard let track = try await source.loadTracks(withMediaType: .video).first else { return }
-        let rate = Double(try await track.load(.estimatedDataRate))
-        let seconds = CMTimeGetSeconds(try await source.load(.duration))
-        let needed = Double(LutExporter.bitrate(source: rate)) / 8 * seconds * 2 + 200_000_000
-        let free = try FileManager.default.temporaryDirectory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-            .volumeAvailableCapacityForImportantUsage ?? .max
-        if Double(free) < needed {
-            let text = ByteCountFormatter.string(fromByteCount: Int64(needed), countStyle: .file)
-            throw LutExporter.Failure.stopped("falta espaço no iPhone (precisa de \(text) livres)")
-        }
     }
 
     private func discardSaved() {

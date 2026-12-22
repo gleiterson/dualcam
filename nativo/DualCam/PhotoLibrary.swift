@@ -218,10 +218,10 @@ enum PhotoLibrary {
         }.value
     }
 
-    /// Limpa as cópias temporárias (envio, cortes e cor). Chamado ao abrir o app.
+    /// Limpa as cópias temporárias (envio, cortes, cor e Instagram). Chamado ao abrir o app.
     static func cleanTemporaryCopies() {
         let tmp = FileManager.default.temporaryDirectory
-        for folder in ["Enviar", "Cortes", "Cor"] {
+        for folder in ["Enviar", "Cortes", "Cor", "Instagram"] {
             try? FileManager.default.removeItem(at: tmp.appendingPathComponent(folder, isDirectory: true))
         }
     }
@@ -282,10 +282,9 @@ struct Take: Identifiable {
         guard let n = names.values.first else { return 0 }
         return MarkerStore.markers(forFilename: n).count
     }
-    /// "Cor" na cópia com LUT; "Instagram" na cópia preparada; "Clipe", "Parte" ou "Trecho" quando o take saiu da tesoura.
+    /// "Cor" na cópia com LUT; "Clipe", "Parte" ou "Trecho" quando o take saiu da tesoura.
     var cutKind: String? {
         guard let n = names.values.first else { return nil }
-        if n.contains("_ig") { return "Instagram" }
         if n.contains("_cor") { return "Cor" }
         if n.contains("_clipe_") { return "Clipe" }
         if n.contains("_parte") { return "Parte" }

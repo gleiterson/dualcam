@@ -137,7 +137,11 @@ struct AssetViewer: View {
     @State private var shareItems: [URL] = []
     @State private var preparingShare = false
     @State private var jumpNotice: String?
-    @State private var colorPurpose: ColorView.Purpose?
+    @State private var showColor = false
+    @State private var instagram: Task<Void, Never>?
+    @State private var instagramProgress = 0.0
+    @State private var instagramError: String?
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         NavigationStack {
@@ -200,7 +204,7 @@ struct AssetViewer: View {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button {
                             player?.pause()
-                            colorPurpose = .color
+                            showColor = true
                         } label: { Image(systemName: "camera.filters") }
                         .accessibilityLabel("Cor")
                         .disabled(working || player == nil)
@@ -208,13 +212,6 @@ struct AssetViewer: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
-                        if asset.mediaType == .video {
-                            Button {
-                                player?.pause()
-                                colorPurpose = .instagram
-                            } label: { Label("Preparar para Instagram", systemImage: "camera") }
-                            .disabled(player == nil)
-                        }
                         if let sibling {
                             Button {
                                 onOpen?(sibling)
@@ -234,14 +231,15 @@ struct AssetViewer: View {
                     // O original só é copiado quando a pessoa toca em Enviar (vídeos 4K pesam GBs).
                     if preparingShare {
                         ProgressView()
-                    } else {
-                        Button {
-                            preparingShare = true
-                            Task {
-                                if let url = await PhotoLibrary.exportFile(for: asset) { shareItems = [url] }
-                                preparingShare = false
-                            }
+                    } else if asset.mediaType == .video {
+                        Menu {
+                            Button { sendToInstagram() } label: { Label("Para o Instagram (1080p)", systemImage: "camera") }
+                            Button { sendAsIs() } label: { Label("Vídeo completo", systemImage: "film") }
                         } label: { Image(systemName: "square.and.arrow.up") }
+                        .accessibilityLabel("Enviar")
+                        .disabled(working || instagram != nil)
+                    } else {
+                        Button { sendAsIs() } label: { Image(systemName: "square.and.arrow.up") }
                         .accessibilityLabel("Enviar")
                         .disabled(working)
                     }
@@ -273,9 +271,22 @@ struct AssetViewer: View {
             // O outro formato do mesmo take: para "Ver o 16:9" e para cortar os dois.
             if let name { sibling = await Self.findSibling(of: asset, name: name) }
         }
-        .interactiveDismissDisabled(working)
-        .fullScreenCover(item: $colorPurpose) { purpose in
-            ColorView(asset: asset, sibling: sibling, purpose: purpose) {
+        .interactiveDismissDisabled(working || instagram != nil)
+        .overlay { if instagram != nil { instagramOverlay } }
+        .onChange(of: scenePhase) { _, phase in
+            // O iOS não deixa usar a placa de vídeo com o app em segundo plano.
+            if phase == .background, let instagram {
+                instagram.cancel()
+                instagramError = "Parou porque o app foi para segundo plano."
+            }
+        }
+        .alert("Instagram", isPresented: Binding(get: { instagramError != nil }, set: { if !$0 { instagramError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(instagramError ?? "")
+        }
+        .fullScreenCover(isPresented: $showColor) {
+            ColorView(asset: asset, sibling: sibling) {
                 // O vídeo mudou no lugar: mostra a versão nova.
                 Task { player?.replaceCurrentItem(with: await PhotoLibrary.playerItem(for: asset)) }
             }
@@ -302,6 +313,51 @@ struct AssetViewer: View {
             Button("OK", role: .cancel) { discardCuts() }
         } message: {
             Text(resultText ?? "")
+        }
+    }
+
+    // MARK: Enviar
+
+    private func sendAsIs() {
+        preparingShare = true
+        Task {
+            if let url = await PhotoLibrary.exportFile(for: asset) { shareItems = [url] }
+            preparingShare = false
+        }
+    }
+
+    /// Prepara e já abre o compartilhar. O arquivo é apagado quando a folha fecha.
+    private func sendToInstagram() {
+        guard instagram == nil else { return }
+        player?.pause()
+        instagramProgress = 0
+        UIApplication.shared.isIdleTimerDisabled = true
+        instagram = Task {
+            do {
+                let url = try await InstagramVideo.make(from: asset) { p in
+                    Task { @MainActor in instagramProgress = max(instagramProgress, p) }
+                }
+                lastCuts = [url]
+                shareItems = [url]
+            } catch {
+                if !(error is CancellationError) {
+                    log("ERRO Instagram: \(error.localizedDescription)")
+                    instagramError = "Não consegui preparar o vídeo: \(error.localizedDescription)."
+                }
+            }
+            UIApplication.shared.isIdleTimerDisabled = false
+            instagram = nil
+        }
+    }
+
+    private var instagramOverlay: some View {
+        ZStack {
+            Color.black.opacity(0.7).ignoresSafeArea()
+            VStack(spacing: 14) {
+                ProgressView(value: instagramProgress).frame(width: 200)
+                Text("Preparando \(Int(instagramProgress * 100))%").foregroundStyle(.white).monospacedDigit()
+                Button("Cancelar") { instagram?.cancel() }.buttonStyle(.bordered).tint(.white)
+            }
         }
     }
 
