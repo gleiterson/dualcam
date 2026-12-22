@@ -16,6 +16,8 @@
 
 ## Tela do vídeo e da cor (aprovado pelo usuário em 21/12/2026)
 - Barra embaixo do vídeo: Cor, Cortar (só com marcas), Enviar e Instagram em destaque. No ⋯ fica só o que é raro.
+- Barra das camadas só com número e intensidade; o número se repete na miniatura da LUT, para economizar espaço.
+- Setinha recolhe os controles e toca o vídeo grande, com a cor aplicada (como no CapCut).
 - Cor abre com a última cor salva (todas as camadas), só em vídeo sem cor; a escolha "os dois formatos" existe, mas começa sempre em só um (às vezes a pessoa quer editar só um).
 
 ## Radar

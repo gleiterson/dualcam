@@ -27,6 +27,8 @@ struct ColorView: View {
     @State private var active = 0
     private static let maxLayers = 5
     @State private var comparing = false
+    /// Controles recolhidos: o vídeo ocupa quase a tela toda.
+    @State private var minimized = false
     /// Começa sempre só no vídeo aberto: os dois formatos é escolha de cada vez.
     @State private var both = false
     /// A última cor salva (as camadas, em JSON).
@@ -84,13 +86,23 @@ struct ColorView: View {
                     if let player { VideoPlayer(player: player) } else { ProgressView() }
                 }
                 .frame(maxHeight: .infinity)
-                controls
+                if minimized {
+                    HStack {
+                        compareButton.disabled(layers.isEmpty).opacity(layers.isEmpty ? 0.4 : 1)
+                        Spacer()
+                        minimizeButton
+                    }
+                    .padding(.horizontal, 16)
+                } else {
+                    controls
+                }
             }
-            .padding(.bottom, 12)
+            .padding(.bottom, minimized ? 4 : 12)
             .background(Color.black.ignoresSafeArea())
             .navigationTitle("Cor")
             .navigationBarTitleDisplayMode(.inline)
             .toolbarColorScheme(.dark, for: .navigationBar)
+            .toolbar(minimized ? .hidden : .visible, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Fechar") { if hasChanges { askDiscard = true } else { dismiss() } }
@@ -158,7 +170,10 @@ struct ColorView: View {
 
     private var controls: some View {
         VStack(spacing: 14) {
-            layerBar
+            HStack(spacing: 8) {
+                layerBar
+                minimizeButton.padding(.trailing, 16)
+            }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(alignment: .top, spacing: 10) {
                     tile(nil)
@@ -175,14 +190,7 @@ struct ColorView: View {
                     .foregroundStyle(.white)
                     .frame(width: 48, alignment: .trailing)
                     .opacity(selectedID == nil ? 0.4 : 1)
-                Text("Antes")
-                    .font(.scaled(14, weight: .semibold))
-                    .foregroundStyle(comparing ? Color.black : Color.white)
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: 44)
-                    .background(Capsule().fill(comparing ? Color.dcAmber : Color.white.opacity(0.12)))
-                    .onLongPressGesture(minimumDuration: 60, maximumDistance: 200) {} onPressingChanged: { comparing = $0 }
-                    .accessibilityHint("Segure para ver o original")
+                compareButton
             }
             .padding(.horizontal, 16)
             .disabled(layers.isEmpty)
@@ -216,12 +224,43 @@ struct ColorView: View {
         }
     }
 
+    private var compareButton: some View {
+        Text("Antes")
+            .font(.scaled(14, weight: .semibold))
+            .foregroundStyle(comparing ? Color.black : Color.white)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 44)
+            .background(Capsule().fill(comparing ? Color.dcAmber : Color.white.opacity(0.12)))
+            .onLongPressGesture(minimumDuration: 60, maximumDistance: 200) {} onPressingChanged: { comparing = $0 }
+            .accessibilityHint("Segure para ver o original")
+    }
+
+    /// Setinha, como no CapCut: recolhe os controles e toca o vídeo; de novo, traz os controles de volta.
+    private var minimizeButton: some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.25)) { minimized.toggle() }
+            guard minimized, let player else { return }
+            if let item = player.currentItem, item.duration.isNumeric, player.currentTime() >= item.duration {
+                player.seek(to: .zero)
+            }
+            player.play()
+        } label: {
+            Image(systemName: minimized ? "chevron.up" : "chevron.down")
+                .font(.system(size: 16, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 44, height: 44)
+                .background(Circle().fill(Color.white.opacity(0.12)))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(minimized ? "Mostrar controles" : "Ver o vídeo grande")
+    }
+
     private var activeIntensity: Binding<Double> {
         Binding(get: { layers.indices.contains(active) ? layers[active].intensity : 1 },
                 set: { if layers.indices.contains(active) { layers[active].intensity = $0 } })
     }
 
-    /// As camadas, na ordem: tocar escolhe qual mudar, × tira.
+    /// As camadas, na ordem, só com número e intensidade (o número se repete na miniatura da LUT): tocar escolhe qual mudar, × tira.
     private var layerBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
@@ -246,7 +285,7 @@ struct ColorView: View {
                     .accessibilityLabel("Adicionar camada")
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.leading, 16)
         }
     }
 
@@ -254,7 +293,7 @@ struct ColorView: View {
         let layer = layers[i], on = i == active
         return HStack(spacing: 0) {
             Button { active = i } label: {
-                Text("\(i + 1) · \(layer.name) \(Self.percent(layer.intensity))")
+                Text("\(i + 1) · \(Self.percent(layer.intensity))")
                     .font(.scaled(13, weight: .semibold).monospacedDigit())
                     .lineLimit(1)
                     .padding(.leading, 14)
@@ -315,6 +354,7 @@ struct ColorView: View {
 
     private func tile(_ lut: Lut?) -> some View {
         let on = selectedID == lut?.id
+        let used = layers.indices.filter { layers[$0].lut == lut?.id }
         // Com camadas, a primeira miniatura tira só a camada ativa.
         let none = layers.count > 1 || (layers.count == 1 && active == 1) ? "Nenhuma" : "Original"
         return Button {
@@ -330,6 +370,18 @@ struct ColorView: View {
                 .frame(width: 68, height: 68)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(on ? Color.dcAmber : .clear, lineWidth: 2.5))
+                .overlay(alignment: .topLeading) {
+                    // O número da camada (ou das camadas) em que esta LUT está.
+                    if !used.isEmpty {
+                        Text(used.map { "\($0 + 1)" }.joined(separator: "·"))
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 6)
+                            .frame(minWidth: 22, minHeight: 22)
+                            .background(Capsule().fill(on ? Color.dcAmber : Color.white))
+                            .padding(4)
+                    }
+                }
                 .overlay(alignment: .topTrailing) {
                     if let lut, locked(lut) {
                         Image(systemName: "lock.fill")
