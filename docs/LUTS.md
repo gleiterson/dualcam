@@ -1,10 +1,11 @@
 # LUTs (decisões de 21/12/2026)
 
 - **Ordem correta:** Log → conversão para Rec. 709 → LUT de estilo. O FlowTake grava em Rec. 709 (8 bits), então as LUTs aplicadas são as de Rec. 709; Log em 8 bits não será oferecido.
-- **Salvar pergunta: substituir ou criar cópia** (pedido do usuário, 21/12/2026). Substituir usa a edição do Fotos: o original fica guardado e a receita (`ColorEdit`) também, então trocar a LUT parte do original em vez de empilhar. Cópia: `_corHHMMSS` no nome. Nos dois, 30% mais bits que o original e som sem recomprimir.
+- **Salvar pergunta: substituir ou criar cópia** (pedido do usuário, 21/12/2026). Substituir usa a edição do Fotos: o original fica guardado e a receita (`ColorEdit`) também, então mudar a cor parte sempre do original. Cópia: `_corHHMMSS` no nome. Nos dois, 30% mais bits que o original e som sem recomprimir.
 - **Vídeo editado tem vários arquivos no Fotos:** nome sempre por `PhotoLibrary.filename(of:)`; enviar e cortar usam a versão editada (`exportFile`).
 - **LUTs do app:** 10, calculadas por fórmula (`Lut.builtIn`), sem arquivo no pacote e sem marca de terceiros no nome. Grátis: Filme, Quente e P&B. As demais e a importação entram no acesso vitalício.
 - **Importação:** `.cube` 3D ou 1D. LUT feita para Log é aceita com aviso.
+- **Camadas (pedido do usuário, 21/12/2026):** até 5 LUTs numa edição só, cada uma com sua intensidade, na ordem da barra; quem decide se ficou bom é a pessoa. São calculadas juntas numa tabela só (`LutCube.stack`): o vídeo é comprimido uma vez e 5 camadas pesam o mesmo que 1. No Substituir, a receita guarda as camadas e dá para mudar depois; na cópia a cor já faz parte da imagem, então a tela abre sem LUT marcada e o que for escolhido entra por cima. Mais de uma camada faz parte do vitalício.
 - **Um código só:** prévia, miniaturas, cópia e teste usam `LutFilter`.
 
 ## Etapas
@@ -15,7 +16,7 @@
 
 ## Tela do vídeo e da cor (aprovado pelo usuário em 21/12/2026)
 - Barra embaixo do vídeo: Cor, Cortar (só com marcas), Enviar e Instagram em destaque. No ⋯ fica só o que é raro.
-- Cor abre com a última LUT salva; a escolha "os dois formatos" existe, mas começa sempre em só um (às vezes a pessoa quer editar só um).
+- Cor abre com a última cor salva (todas as camadas), só em vídeo sem cor; a escolha "os dois formatos" existe, mas começa sempre em só um (às vezes a pessoa quer editar só um).
 
 ## Radar
 - LUT em fotos.

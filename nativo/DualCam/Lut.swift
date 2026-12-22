@@ -55,6 +55,20 @@ struct LutCube: Codable, Equatable {
         return sum
     }
 
+    /// Várias LUTs, uma por cima da outra, numa tabela só: aplicar cinco custa o mesmo que aplicar uma.
+    static func stack(_ layers: [(cube: LutCube, intensity: Double)]) -> LutCube? {
+        let used = layers.filter { $0.intensity > 0 }
+        guard let first = used.first else { return nil }
+        return LutCube(size: used.count == 1 ? first.cube.size : maxSize) { source in
+            var c = source
+            for layer in used {
+                let look = layer.cube.color(at: c)
+                c = clamp01(c + (look - c) * Float(min(layer.intensity, 1)))
+            }
+            return c
+        }
+    }
+
     /// Formato do Core Image (RGBA), já misturado com o original: 0 = original, 1 = LUT inteira.
     func filterData(intensity: Float) -> Data {
         var out = [Float](repeating: 1, count: size * size * size * 4)
@@ -272,6 +286,12 @@ final class LutFilter: @unchecked Sendable {
                 "inputColorSpace": Self.colorSpace
             ])
         }
+        lock.lock(); filter = new; lock.unlock()
+    }
+
+    /// Passa a usar a cor de outro filtro, já calculada.
+    func take(_ other: LutFilter) {
+        other.lock.lock(); let new = other.filter; other.filter = nil; other.lock.unlock()
         lock.lock(); filter = new; lock.unlock()
     }
 

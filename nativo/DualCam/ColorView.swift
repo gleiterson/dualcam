@@ -3,7 +3,7 @@ import Photos
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Cor de um vídeo do álbum: escolhe a LUT, ajusta a intensidade e salva no lugar ou numa cópia.
+/// Cor de um vídeo do álbum: escolhe as LUTs (em camadas), ajusta a intensidade de cada uma e salva no lugar ou numa cópia.
 struct ColorView: View {
     let asset: PHAsset
     /// O outro formato do mesmo take.
@@ -21,16 +21,18 @@ struct ColorView: View {
     @State private var poster: UIImage?
     @State private var thumbs: [String: UIImage] = [:]
     @State private var imported: [Lut] = []
-    @State private var selectedID: String?
-    @State private var intensity = 1.0
+    /// As LUTs escolhidas, na ordem em que são aplicadas.
+    @State private var layers: [ColorEdit.Layer] = []
+    /// A camada que as miniaturas e a intensidade mudam. Igual a `layers.count` = camada nova, ainda vazia.
+    @State private var active = 0
+    private static let maxLayers = 5
     @State private var comparing = false
     /// Começa sempre só no vídeo aberto: os dois formatos é escolha de cada vez.
     @State private var both = false
-    @AppStorage("flowtake.lastLut") private var lastLut = ""
-    @AppStorage("flowtake.lastLutIntensity") private var lastIntensity = 1.0
+    /// A última cor salva (as camadas, em JSON).
+    @AppStorage("flowtake.lastColor") private var lastColor = Data()
     /// O que estava escolhido ao abrir (ou na última cópia salva).
-    @State private var startID: String?
-    @State private var startIntensity = 1.0
+    @State private var start: [ColorEdit.Layer] = []
     @State private var askDiscard = false
 
     @State private var showImporter = false
@@ -50,17 +52,28 @@ struct ColorView: View {
     @State private var shareItems: [URL] = []
 
     private var luts: [Lut] { Lut.builtIn + imported }
-    private var selected: Lut? { luts.first { $0.id == selectedID } }
+    private var selectedID: String? { layers.indices.contains(active) ? layers[active].lut : nil }
     private func locked(_ lut: Lut) -> Bool { !lut.free && !purchases.hasEverything }
+    /// Alguma LUT do vitalício, ou mais de uma camada.
+    private func locked(_ list: [ColorEdit.Layer]) -> Bool {
+        guard !purchases.hasEverything else { return false }
+        return list.count > 1 || list.contains { layer in luts.first { $0.id == layer.lut }.map(locked) ?? false }
+    }
+    private func cubes(_ list: [ColorEdit.Layer]) -> [(cube: LutCube, intensity: Double)] {
+        list.compactMap { layer in luts.first { $0.id == layer.lut }.map { (cube: $0.cube, intensity: layer.intensity) } }
+    }
+    private static func describe(_ list: [ColorEdit.Layer]) -> String {
+        list.map { "\($0.name) \(percent($0.intensity))" }.joined(separator: " + ")
+    }
+    private static func percent(_ v: Double) -> String { "\(Int((v * 100).rounded()))%" }
 
     /// Tudo o que muda a imagem da prévia.
     private struct Look: Equatable {
-        var id: String?
-        var intensity: Double
+        var layers: [ColorEdit.Layer]
         var ready: Bool
     }
     private var look: Look {
-        Look(id: comparing ? nil : selectedID, intensity: intensity, ready: composition != nil)
+        Look(layers: comparing ? [] : layers, ready: composition != nil)
     }
 
     var body: some View {
@@ -115,7 +128,8 @@ struct ColorView: View {
             Button("Apagar \(lut.name)", role: .destructive) {
                 LutLibrary.remove(lut)
                 imported.removeAll { $0.id == lut.id }
-                if selectedID == lut.id { selectedID = nil }
+                layers.removeAll { $0.lut == lut.id }
+                active = max(0, min(active, layers.count - 1))
             }
             Button("Cancelar", role: .cancel) {}
         }
@@ -144,6 +158,7 @@ struct ColorView: View {
 
     private var controls: some View {
         VStack(spacing: 14) {
+            layerBar
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(alignment: .top, spacing: 10) {
                     tile(nil)
@@ -152,12 +167,14 @@ struct ColorView: View {
                 .padding(.horizontal, 16)
             }
             HStack(spacing: 12) {
-                Slider(value: $intensity, in: 0...1)
+                Slider(value: activeIntensity, in: 0...1)
                     .accessibilityLabel("Intensidade")
-                Text("\(Int((intensity * 100).rounded()))%")
+                    .disabled(selectedID == nil)
+                Text(Self.percent(activeIntensity.wrappedValue))
                     .font(.scaled(14, weight: .semibold).monospacedDigit())
                     .foregroundStyle(.white)
                     .frame(width: 48, alignment: .trailing)
+                    .opacity(selectedID == nil ? 0.4 : 1)
                 Text("Antes")
                     .font(.scaled(14, weight: .semibold))
                     .foregroundStyle(comparing ? Color.black : Color.white)
@@ -168,8 +185,8 @@ struct ColorView: View {
                     .accessibilityHint("Segure para ver o original")
             }
             .padding(.horizontal, 16)
-            .disabled(selected == nil)
-            .opacity(selected == nil ? 0.4 : 1)
+            .disabled(layers.isEmpty)
+            .opacity(layers.isEmpty ? 0.4 : 1)
 
             if let sibling {
                 ChoiceBar(options: [false, true], selection: $both) {
@@ -178,15 +195,15 @@ struct ColorView: View {
                 .padding(.horizontal, 16)
             }
             Button {
-                if let lut = selected, locked(lut) {
+                if locked(layers) {
                     openPaywall()
-                } else if selected == nil {
+                } else if layers.isEmpty {
                     save(.revert)
                 } else {
                     askHow = true
                 }
             } label: {
-                Label(saveTitle, systemImage: selected.map(locked) == true ? "lock.fill" : saveIcon)
+                Label(saveTitle, systemImage: locked(layers) ? "lock.fill" : saveIcon)
                     .font(.headline)
                     .foregroundStyle(.black)
                     .frame(maxWidth: .infinity, minHeight: 50)
@@ -199,33 +216,109 @@ struct ColorView: View {
         }
     }
 
-    private var hasChanges: Bool {
-        if selectedID == nil { return current != nil }
-        return selectedID != startID || intensity != startIntensity
+    private var activeIntensity: Binding<Double> {
+        Binding(get: { layers.indices.contains(active) ? layers[active].intensity : 1 },
+                set: { if layers.indices.contains(active) { layers[active].intensity = $0 } })
     }
 
-    private func remember() {
-        startID = selectedID
-        startIntensity = intensity
+    /// As camadas, na ordem: tocar escolhe qual mudar, × tira.
+    private var layerBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(layers.indices, id: \.self) { layerChip($0) }
+                if active >= layers.count {
+                    Text(layers.isEmpty ? "Escolha uma LUT" : "\(layers.count + 1) · Escolha a LUT")
+                        .font(.scaled(13, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.85))
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 44)
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.5), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
+                } else if layers.count < Self.maxLayers {
+                    Button { active = layers.count } label: {
+                        Label("Camada", systemImage: "plus")
+                            .font(.scaled(13, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 44)
+                            .background(Capsule().fill(Color.white.opacity(0.12)))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Adicionar camada")
+                }
+            }
+            .padding(.horizontal, 16)
+        }
     }
+
+    private func layerChip(_ i: Int) -> some View {
+        let layer = layers[i], on = i == active
+        return HStack(spacing: 0) {
+            Button { active = i } label: {
+                Text("\(i + 1) · \(layer.name) \(Self.percent(layer.intensity))")
+                    .font(.scaled(13, weight: .semibold).monospacedDigit())
+                    .lineLimit(1)
+                    .padding(.leading, 14)
+                    .padding(.trailing, on ? 4 : 14)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Camada \(i + 1), \(layer.name), \(Self.percent(layer.intensity))")
+            .accessibilityAddTraits(on ? .isSelected : [])
+            if on {
+                Button { removeActive() } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12, weight: .bold))
+                        .frame(width: 40, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Tirar \(layer.name)")
+            }
+        }
+        .foregroundStyle(on ? Color.black : Color.white)
+        .background(Capsule().fill(on ? Color.dcAmber : Color.white.opacity(0.12)))
+    }
+
+    /// Troca a LUT da camada ativa ou preenche a camada nova.
+    private func pick(_ lut: Lut) {
+        if layers.indices.contains(active) {
+            layers[active].lut = lut.id
+            layers[active].name = lut.name
+        } else {
+            layers.append(.init(lut: lut.id, name: lut.name, intensity: 1))
+            active = layers.count - 1
+        }
+    }
+
+    private func removeActive() {
+        if layers.indices.contains(active) { layers.remove(at: active) }
+        active = max(0, min(active, layers.count - 1))
+    }
+
+    private var hasChanges: Bool { layers != start }
+
+    private func remember() { start = layers }
 
     private var canSave: Bool {
         guard player != nil else { return false }
-        return selected == nil ? current != nil : intensity > 0
+        return layers.isEmpty ? current != nil : layers.contains { $0.intensity > 0 }
     }
 
     private var saveTitle: String {
-        return selected == nil && current != nil ? "Voltar ao original" : "Salvar"
+        return layers.isEmpty && current != nil ? "Voltar ao original" : "Salvar"
     }
 
     private var saveIcon: String {
-        return selected == nil && current != nil ? "arrow.uturn.backward" : "square.and.arrow.down"
+        return layers.isEmpty && current != nil ? "arrow.uturn.backward" : "square.and.arrow.down"
     }
 
     private func tile(_ lut: Lut?) -> some View {
         let on = selectedID == lut?.id
+        // Com camadas, a primeira miniatura tira só a camada ativa.
+        let none = layers.count > 1 || (layers.count == 1 && active == 1) ? "Nenhuma" : "Original"
         return Button {
-            selectedID = lut?.id
+            if let lut { pick(lut) } else { removeActive() }
         } label: {
             VStack(spacing: 6) {
                 ZStack {
@@ -257,7 +350,7 @@ struct ColorView: View {
                             .padding(4)
                     }
                 }
-                Text(lut?.name ?? "Original")
+                Text(lut?.name ?? none)
                     .font(.scaled(11, weight: on ? .bold : .medium))
                     .foregroundStyle(on ? Color.dcAmber : Color.white.opacity(0.85))
                     .lineLimit(2)
@@ -271,7 +364,7 @@ struct ColorView: View {
                 Button(role: .destructive) { deleting = lut } label: { Label("Apagar LUT", systemImage: "trash") }
             }
         }
-        .accessibilityLabel((lut?.name ?? "Original") + (lut.map(locked) == true ? ", bloqueada no modo grátis" : ""))
+        .accessibilityLabel((lut?.name ?? none) + (lut.map(locked) == true ? ", bloqueada no modo grátis" : ""))
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
@@ -301,13 +394,14 @@ struct ColorView: View {
         // Já tem cor do FlowTake: abre o original com a mesma escolha, para trocar em vez de empilhar.
         if let edit = ColorEdit(opened.adjustmentData) {
             current = edit
-            selectedID = edit.lut
-            intensity = edit.intensity
-        } else if selectedID == nil, let last = luts.first(where: { $0.id == lastLut }), !locked(last) {
-            // Vídeo sem cor: já abre com a última LUT usada.
-            selectedID = last.id
-            intensity = lastIntensity
+            layers = edit.layers
+        } else if !PhotoLibrary.hasColor(asset, name: PhotoLibrary.filename(of: asset)),
+                  let last = try? JSONDecoder().decode([ColorEdit.Layer].self, from: lastColor),
+                  last.allSatisfy({ layer in luts.contains { $0.id == layer.lut } }), !locked(last) {
+            // Vídeo sem cor: já abre com a última usada. Cópia com cor abre limpa, para não somar sem querer.
+            layers = last
         }
+        active = max(0, layers.count - 1)
         remember()
         let item = AVPlayerItem(asset: source), filter = preview
         _ = try? await source.load(.tracks, .duration)
@@ -332,10 +426,11 @@ struct ColorView: View {
         // Arrastando a intensidade, só o último valor importa.
         try? await Task.sleep(for: .milliseconds(30))
         guard !Task.isCancelled else { return }
-        let cube = comparing ? nil : selected?.cube
-        let amount = intensity, filter = preview
-        await Task.detached(priority: .userInitiated) { filter.set(cube, intensity: amount) }.value
-        guard !Task.isCancelled, let player, player.rate == 0 else { return }
+        let list = comparing ? [] : cubes(layers)
+        let ready = await Task.detached(priority: .userInitiated) { LutFilter(LutCube.stack(list)) }.value
+        guard !Task.isCancelled else { return }
+        preview.take(ready)
+        guard let player, player.rate == 0 else { return }
         // Pausado, o player só redesenha o quadro quando a composição é trocada.
         player.currentItem?.videoComposition = composition?.copy() as? AVVideoComposition
     }
@@ -371,7 +466,7 @@ struct ColorView: View {
             }.value
             imported = (imported + added).sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
             await makeThumbs(added)
-            if let first = added.first { selectedID = first.id }
+            if let first = added.first { pick(first) }
             var notes = problems
             let forLog = added.filter(\.expectsLog)
             if !forLog.isEmpty {
@@ -397,7 +492,7 @@ struct ColorView: View {
         progress = 0
         leftApp = false
         let sources = both ? [asset, sibling].compactMap { $0 } : [asset]
-        let lut = selected, amount = intensity
+        let chosen = layers
         UIApplication.shared.isIdleTimerDisabled = true
         saving = Task {
             do {
@@ -406,16 +501,14 @@ struct ColorView: View {
                     try await PhotoLibrary.revert(sources.map(PhotoLibrary.fresh))
                     finishReplacing("Original de volta")
                 case .replace:
-                    guard let lut else { break }
-                    try await replace(sources, lut: lut, intensity: amount)
-                    log("Cor aplicada no lugar: \(lut.name) \(Int(amount * 100))% • \(sources.count) vídeo(s)")
-                    keep(lut, amount)
+                    try await replace(sources, layers: chosen)
+                    log("Cor aplicada no lugar: \(Self.describe(chosen)) • \(sources.count) vídeo(s)")
+                    keep(chosen)
                     finishReplacing(sources.count > 1 ? "Cor aplicada nos dois vídeos" : "Cor aplicada")
                 case .copy:
-                    guard let lut else { break }
-                    let files = try await copy(sources, lut: lut, intensity: amount)
+                    let files = try await copy(sources, layers: chosen)
                     saved = files
-                    keep(lut, amount)
+                    keep(chosen)
                     remember()
                     message = files.count == 1 ? "Cópia salva no álbum FlowTake." : "2 cópias salvas no álbum FlowTake."
                 }
@@ -432,9 +525,8 @@ struct ColorView: View {
         }
     }
 
-    private func keep(_ lut: Lut, _ amount: Double) {
-        lastLut = lut.id
-        lastIntensity = amount
+    private func keep(_ list: [ColorEdit.Layer]) {
+        lastColor = (try? JSONEncoder().encode(list)) ?? Data()
     }
 
     private func finishReplacing(_ notice: String) {
@@ -443,9 +535,10 @@ struct ColorView: View {
     }
 
     /// Gera o arquivo de cada vídeo, sempre a partir do original quando a cor atual é do FlowTake.
-    private func render(_ sources: [PHAsset], lut: Lut, intensity: Double,
+    private func render(_ sources: [PHAsset], layers: [ColorEdit.Layer],
                         to place: (PHAsset, PHContentEditingInput) throws -> URL) async throws {
-        let known = Set(luts.map(\.id))
+        let known = Set(luts.map(\.id)), looks = cubes(layers)
+        let cube = await Task.detached(priority: .userInitiated) { LutCube.stack(looks) }.value
         let total = max(sources.reduce(0) { $0 + $1.duration }, 0.01)
         var done = 0.0
         for source in sources {
@@ -454,19 +547,19 @@ struct ColorView: View {
             try await LutExporter.checkSpace(for: video, output: .same)
             let url = try place(source, input)
             let start = done, share = source.duration / total, begin = Date()
-            try await LutExporter.export(video, to: url, lut: LutFilter(lut.cube, intensity: intensity)) { p in
+            try await LutExporter.export(video, to: url, lut: LutFilter(cube)) { p in
                 Task { @MainActor in progress = max(progress, start + p * share) }
             }
             withExtendedLifetime(input) {}
             done += share
-            log("Vídeo com cor: \(url.lastPathComponent) • \(lut.name) \(Int(intensity * 100))% • \(Int(source.duration)) s de vídeo em \(Int(Date().timeIntervalSince(begin))) s")
+            log("Vídeo com cor: \(url.lastPathComponent) • \(Self.describe(layers)) • \(Int(source.duration)) s de vídeo em \(Int(Date().timeIntervalSince(begin))) s")
         }
     }
 
-    private func replace(_ sources: [PHAsset], lut: Lut, intensity: Double) async throws {
-        let recipe = try ColorEdit(lut: lut.id, name: lut.name, intensity: intensity).adjustmentData()
+    private func replace(_ sources: [PHAsset], layers: [ColorEdit.Layer]) async throws {
+        let recipe = try ColorEdit(layers: layers).adjustmentData()
         var edits: [(PHAsset, PHContentEditingOutput)] = []
-        try await render(sources, lut: lut, intensity: intensity) { source, input in
+        try await render(sources, layers: layers) { source, input in
             let output = PHContentEditingOutput(contentEditingInput: input)
             output.adjustmentData = recipe
             edits.append((PhotoLibrary.fresh(source), output))
@@ -475,13 +568,13 @@ struct ColorView: View {
         try await PhotoLibrary.replace(edits)
     }
 
-    private func copy(_ sources: [PHAsset], lut: Lut, intensity: Double) async throws -> [URL] {
+    private func copy(_ sources: [PHAsset], layers: [ColorEdit.Layer]) async throws -> [URL] {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Cor", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let tag = "cor" + Self.stamp()
         var files: [URL] = [], names: [(original: String, copy: String)] = []
         do {
-            try await render(sources, lut: lut, intensity: intensity) { source, _ in
+            try await render(sources, layers: layers) { source, _ in
                 let original = PhotoLibrary.filename(of: source) ?? "FlowTake.mp4"
                 let name = Self.copyName(of: original, tag: tag)
                 files.append(folder.appendingPathComponent(name))

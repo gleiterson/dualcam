@@ -9,7 +9,9 @@ enum InstagramVideo {
         guard let input = await PhotoLibrary.editingInput(for: asset, known: Set(luts.map(\.id))),
               let video = input.audiovisualAsset else { throw LutExporter.Failure.stopped("o vídeo não abriu") }
         let edit = ColorEdit(input.adjustmentData)
-        let lut = edit.flatMap { edit in luts.first { $0.id == edit.lut } }
+        let looks = (edit?.layers ?? []).compactMap { layer in
+            luts.first { $0.id == layer.lut }.map { (cube: $0.cube, intensity: layer.intensity) }
+        }
         try await LutExporter.checkSpace(for: video, output: .instagram)
 
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Instagram", isDirectory: true)
@@ -17,11 +19,11 @@ enum InstagramVideo {
         let name = ((PhotoLibrary.filename(of: asset) ?? "FlowTake") as NSString).deletingPathExtension
         let url = folder.appendingPathComponent("\(name)_instagram.mp4")
         let begin = Date()
-        try await LutExporter.export(video, to: url, lut: LutFilter(lut?.cube, intensity: edit?.intensity ?? 1),
+        try await LutExporter.export(video, to: url, lut: LutFilter(LutCube.stack(looks)),
                                      output: .instagram, progress: progress)
         withExtendedLifetime(input) {}
         let bytes = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-        log("Instagram: \(lut?.name ?? "sem LUT do app") • \(bytes / 1_000_000) MB • \(Int(asset.duration)) s de vídeo em \(Int(Date().timeIntervalSince(begin))) s")
+        log("Instagram: \(looks.count) LUT(s) • \(bytes / 1_000_000) MB • \(Int(asset.duration)) s de vídeo em \(Int(Date().timeIntervalSince(begin))) s")
         return url
     }
 }

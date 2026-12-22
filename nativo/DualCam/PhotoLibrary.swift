@@ -119,19 +119,24 @@ enum PhotoLibrary {
     }
 
     /// O mesmo item com os dados de agora (depois de uma edição, o objeto antigo fica desatualizado).
+    /// Tem LUT do app, no lugar ou por ser cópia com cor.
+    static func hasColor(_ asset: PHAsset, name: String?) -> Bool {
+        name?.contains("_cor") == true || asset.adjustmentFormatIdentifier == ColorEdit.format
+    }
+
     static func fresh(_ asset: PHAsset) -> PHAsset {
         PHAsset.fetchAssets(withLocalIdentifiers: [asset.localIdentifier], options: nil).firstObject ?? asset
     }
 
     // MARK: Edição no lugar (o Fotos guarda o original)
 
-    /// Abre o vídeo para editar. Se a cor atual foi posta pelo FlowTake com uma LUT de `known`, vem o
+    /// Abre o vídeo para editar. Se a cor atual foi posta pelo FlowTake com LUTs de `known`, vem o
     /// original e a receita da edição; senão, vem o vídeo como está hoje.
     static func editingInput(for asset: PHAsset, known: Set<String>) async -> PHContentEditingInput? {
         let options = PHContentEditingInputRequestOptions()
         options.isNetworkAccessAllowed = true
         options.canHandleAdjustmentData = { data in
-            ColorEdit(data).map { known.contains($0.lut) } ?? false
+            ColorEdit(data).map { $0.layers.allSatisfy { known.contains($0.lut) } } ?? false
         }
         let current = fresh(asset)
         return await withCheckedContinuation { continuation in
@@ -242,23 +247,29 @@ enum PhotoLibrary {
 
 /// Receita da cor aplicada num vídeo do álbum. Fica guardada no Fotos, junto da edição.
 struct ColorEdit: Codable {
-    var lut: String
-    var name: String
-    var intensity: Double
+    struct Layer: Codable, Equatable {
+        var lut: String
+        var name: String
+        var intensity: Double
+    }
+    /// Na ordem em que são aplicadas.
+    var layers: [Layer]
 
     static let format = "com.gleiterson.flowtake.cor"
-    private static let version = "1"
+    /// 1 = uma LUT só; 2 = camadas.
+    private static let version = "2"
 
-    init(lut: String, name: String, intensity: Double) {
-        self.lut = lut
-        self.name = name
-        self.intensity = intensity
-    }
+    init(layers: [Layer]) { self.layers = layers }
 
     init?(_ data: PHAdjustmentData?) {
-        guard let data, data.formatIdentifier == Self.format, data.formatVersion == Self.version,
-              let edit = try? JSONDecoder().decode(ColorEdit.self, from: data.data) else { return nil }
-        self = edit
+        guard let data, data.formatIdentifier == Self.format else { return nil }
+        if data.formatVersion == Self.version, let edit = try? JSONDecoder().decode(ColorEdit.self, from: data.data) {
+            self = edit
+        } else if data.formatVersion == "1", let one = try? JSONDecoder().decode(Layer.self, from: data.data) {
+            layers = [one]
+        } else {
+            return nil
+        }
     }
 
     func adjustmentData() throws -> PHAdjustmentData {
@@ -284,8 +295,7 @@ struct Take: Identifiable {
     }
     /// "Cor" se algum vídeo tem LUT do app (no lugar ou em cópia), e o tipo de corte.
     var tags: [String] {
-        let colored = names.values.contains { $0.contains("_cor") }
-            || assets.contains { $0.adjustmentFormatIdentifier == ColorEdit.format }
+        let colored = assets.contains { PhotoLibrary.hasColor($0, name: names[$0.localIdentifier]) }
         return (colored ? ["Cor"] : []) + [cutKind].compactMap { $0 }
     }
     /// "Clipe", "Parte" ou "Trecho" quando o take saiu da tesoura.

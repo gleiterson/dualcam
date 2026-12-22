@@ -23,6 +23,7 @@ struct Teste {
         parsing()
         looks()
         colors()
+        layers()
         try await copy()
         print(failures == 0 ? "LUT: OK" : "::error::LUT: \(failures) falha(s)")
         exit(failures == 0 ? 0 : 1)
@@ -145,6 +146,36 @@ struct Teste {
             }
             check(worst <= 3, "cor \(name): diferença de até \(String(format: "%.1f", worst)) em 255")
         }
+    }
+
+    /// Camadas somadas numa tabela só dão a mesma cor que aplicar uma LUT depois da outra.
+    static func layers() {
+        let all = Lut.builtIn, renderer = FrameRenderer(), area = CGRect(x: 0, y: 0, width: 64, height: 64)
+        let cases: [[(cube: LutCube, intensity: Double)]] = [
+            [(cube: all[0].cube, intensity: 0.7)],
+            [(cube: all[1].cube, intensity: 0.4), (cube: all[0].cube, intensity: 0.7)],
+            [(cube: all[1].cube, intensity: 0), (cube: all[3].cube, intensity: 1)],
+            all.prefix(5).map { (cube: $0.cube, intensity: 1) },
+            all.suffix(5).map { (cube: $0.cube, intensity: 1) }
+        ]
+        let samples: [SIMD3<Float>] = [[0.5, 0.5, 0.5], [0.78, 0.58, 0.47], [0.7, 0.15, 0.15], [0.2, 0.6, 0.25],
+                                       [0.15, 0.25, 0.7], [0.08, 0.08, 0.08], [0.95, 0.95, 0.95]]
+        for list in cases {
+            let begin = Date()
+            guard let cube = LutCube.stack(list) else { check(false, "camadas: tabela vazia"); continue }
+            let ms = Int(Date().timeIntervalSince(begin) * 1000), filter = LutFilter(cube)
+            var worst: Float = 0
+            for s in samples {
+                var c = s
+                for layer in list { c += (layer.cube.color(at: c) - c) * Float(layer.intensity) }
+                let output = buffer([0, 0, 0])
+                renderer.render(filter.apply(CIImage(cvPixelBuffer: buffer(s))), crop: area, into: output, size: area.size, mirror: false)
+                let want = ycc(c), got = read(output)
+                worst = max(worst, abs(got.x - want.x), abs(got.y - want.y), abs(got.z - want.z))
+            }
+            check(worst <= 3, "camadas (\(list.count)): diferença de até \(String(format: "%.1f", worst)) em 255, tabela em \(ms) ms")
+        }
+        check(LutCube.stack([]) == nil && LutCube.stack([(cube: all[0].cube, intensity: 0)]) == nil, "camadas: nenhuma = original")
     }
 
     // MARK: Cópia do vídeo

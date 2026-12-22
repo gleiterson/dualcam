@@ -88,7 +88,7 @@ struct PaywallView: View {
             benefit("rectangle.split.2x1", cyan, "Dual: 9:16 e 16:9 no mesmo take")
             benefit("rectangle", cyan, "Só 16:9 em 4K, com o sensor inteiro")
             benefit("camera", amber, "Foto nos dois formatos")
-            benefit("camera.filters", cyan, "Todas as LUTs e importação de .cube")
+            benefit("camera.filters", cyan, "Todas as LUTs, camadas e importação de .cube")
             benefit("arrow.triangle.2.circlepath", .white, "Todas as próximas versões incluídas")
         }
         .padding(18)
@@ -185,7 +185,7 @@ struct PaywallView: View {
 
     private var fineprint: some View {
         VStack(spacing: 10) {
-            Text("O teste grátis dura \(Purchases.trialDays) dias e não cobra nada. Quando ele termina, Dual, Só 16:9, Foto, parte das LUTs e a importação ficam bloqueados; o modo Só 9:16 continua grátis, com todos os ajustes e 3 LUTs. Para liberar tudo de novo: \(purchases.priceText), pagamento único, válido para o seu Apple ID, com todas as atualizações.")
+            Text("O teste grátis dura \(Purchases.trialDays) dias e não cobra nada. Quando ele termina, Dual, Só 16:9, Foto, parte das LUTs, as camadas e a importação ficam bloqueados; o modo Só 9:16 continua grátis, com todos os ajustes e 3 LUTs. Para liberar tudo de novo: \(purchases.priceText), pagamento único, válido para o seu Apple ID, com todas as atualizações.")
             Text("Códigos de convidado são resgatados pela App Store em \"Tenho um código\".")
             HStack(spacing: 16) {
                 Button("Privacidade") { openURL(Purchases.privacyURL) }
