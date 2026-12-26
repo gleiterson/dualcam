@@ -45,8 +45,13 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         INFOPLIST_FILE: DualCam/Info.plist
         SWIFT_OBJC_BRIDGING_HEADER: DualCam/DualCam-Bridging-Header.h
+  UITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies: [{target: DualCam}]
+    settings: {base: {GENERATE_INFOPLIST_FILE: YES, PRODUCT_BUNDLE_IDENTIFIER: com.gleiterson.flowtake.uitests, TEST_TARGET_NAME: DualCam}}
 schemes:
   DualCam:
-    build:
-      targets:
-        DualCam: all
+    build: {targets: {DualCam: all, UITests: [test]}}
+    test: {targets: [UITests]}

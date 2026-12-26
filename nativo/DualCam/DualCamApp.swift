@@ -8,7 +8,7 @@ struct DualCamApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            Group { if ProcessInfo.processInfo.environment["SHOT"] != nil { Telas() } else { ContentView() } }
                 .environmentObject(purchases)
                 .preferredColorScheme(.dark)
                 .statusBarHidden()

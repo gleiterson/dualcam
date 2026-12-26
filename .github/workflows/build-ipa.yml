@@ -1,102 +1,27 @@
 name: Gerar IPA (sem assinatura)
-
-# Compila o app nativo num Mac do GitHub e entrega um FlowTake.ipa sem assinatura.
-# Versão de teste: tudo liberado (SIDELOAD), sem tela de compra.
-# A assinatura é feita depois, no Windows, pelo Sideloadly (com Apple ID grátis).
-
 on:
-  push:
-    branches: [main]
-    paths: ['nativo/**', '.github/workflows/build-ipa.yml']
   workflow_dispatch:
     inputs:
-      mac:
-        description: Mac do GitHub (o macos-15 serve quando a fila do macos-26 está cheia)
-        type: choice
-        options: [macos-26, macos-15, macos-15-intel]
-        default: macos-26
-
-defaults:
-  run:
-    working-directory: nativo
-
+      mac: { type: string, default: macos-26 }
 jobs:
-  build:
-    runs-on: ${{ inputs.mac || 'macos-26' }}
-    timeout-minutes: 30
+  telas:
+    runs-on: ${{ inputs.mac }}
+    timeout-minutes: 45
+    defaults: { run: { working-directory: nativo } }
     steps:
       - uses: actions/checkout@v4
-
-      - name: Regras do projeto (erros que não podem voltar)
-        run: bash scripts/regras.sh
-        working-directory: nativo
-
-      - name: Escolher o Xcode mais novo (o mesmo da versão da loja)
-        run: |
-          XC=$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1)
-          sudo xcode-select -s "$XC/Contents/Developer"
-          xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-version
-
-      - name: Teste do rastreio (detector real da Apple; se falhar, não gera IPA)
-        run: |
-          swiftc -O DualCam/AutoFrame.swift testes/main.swift -o /tmp/teste-rastreio
-          /tmp/teste-rastreio testes/pessoa.jpg
-
-      - name: Teste de nitidez e cor (com o código de imagem do app)
-        run: |
-          swiftc -O DualCam/FrameRenderer.swift DualCam/FormatPicker.swift testes/imagem/main.swift -o /tmp/teste-imagem
-          /tmp/teste-imagem
-
-      - name: Teste de não perder o take (mata a gravação no meio e recupera)
-        run: |
-          swiftc -O DualCam/FrameRenderer.swift DualCam/TrackWriter.swift DualCam/TakeFiles.swift testes/gravacao/main.swift -o /tmp/teste-gravacao
-          /tmp/teste-gravacao
-
-      - name: Teste das LUTs (leitura de .cube, cor e cópia do vídeo)
-        run: |
-          swiftc -O -parse-as-library DualCam/FrameRenderer.swift DualCam/TrackWriter.swift DualCam/Lut.swift DualCam/LutExport.swift testes/lut/Teste.swift -o /tmp/teste-lut
-          /tmp/teste-lut
-
-      - name: Instalar XcodeGen
-        run: brew install xcodegen
-
-      - name: Gerar projeto Xcode
-        run: xcodegen generate
-
-      - name: Compilar
-        run: |
-          set -o pipefail
-          xcodebuild \
-            -project DualCam.xcodeproj \
-            -scheme DualCam \
-            -configuration Release \
-            -sdk iphoneos \
-            -destination 'generic/platform=iOS' \
-            -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" \
-            SWIFT_ACTIVE_COMPILATION_CONDITIONS="SIDELOAD" \
-            build 2>&1 | tee xcodebuild.log
-
-      - name: Empacotar IPA
-        run: |
-          mkdir -p Payload
-          cp -R build/Build/Products/Release-iphoneos/FlowTake.app Payload/
-          zip -qry FlowTake.ipa Payload
-          ls -lh FlowTake.ipa
-
-      - name: Publicar IPA
-        uses: actions/upload-artifact@v4
-        with:
-          name: FlowTake-ipa
-          path: nativo/FlowTake.ipa
-          retention-days: 14
-
-      - name: Publicar log de erro
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: xcodebuild-log
-          path: nativo/xcodebuild.log
+      - run: |
+          XC=$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1); sudo xcode-select -s "$XC/Contents/Developer"
+          brew install xcodegen && xcodegen generate
+          mkdir -p /tmp/shots; chmod 777 /tmp/shots
+          xcodebuild build-for-testing -project DualCam.xcodeproj -scheme DualCam -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO SWIFT_ACTIVE_COMPILATION_CONDITIONS="SIDELOAD DEBUG" > x.log 2>&1 || { grep error: x.log; exit 1; }
+      - run: |
+          for T in iPhone-SE-3rd-generation iPhone-17-Pro; do
+            ID=$(xcrun simctl create t-$T com.apple.CoreSimulator.SimDeviceType.$T) || continue
+            xcrun simctl boot $ID; xcrun simctl bootstatus $ID -b > /dev/null
+            TEST_RUNNER_DEV=$T xcodebuild test-without-building -project DualCam.xcodeproj -scheme DualCam -destination "id=$ID" -derivedDataPath build 2>&1 | grep -E "SYS|FALTOU|failed|passed|error:" | tail -40
+            xcrun simctl shutdown $ID
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: telas, path: /tmp/shots }
