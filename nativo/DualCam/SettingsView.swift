@@ -10,6 +10,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var showLogs = false
     @State private var showIntro = false
+    @State private var lutCount = LutLibrary.count
     @AppStorage("flowtake.show50Hz") private var show50Hz = false
 
     private var layout: CropLayout { CropLayout(bufferSize: engine.bufferSize) }
@@ -100,6 +101,19 @@ struct SettingsView: View {
                     Text("Marcas e cortes")
                 } footer: {
                     Text("Gravando, o volume + marca o momento. Margem: tempo extra no corte.")
+                }
+
+                Section {
+                    NavigationLink {
+                        LutsView(purchases: purchases)
+                            .onDisappear { lutCount = LutLibrary.count }
+                    } label: {
+                        LabeledContent("Minhas LUTs", value: "\(lutCount)")
+                    }
+                } header: {
+                    Text("Cor")
+                } footer: {
+                    Text("Ver, importar e apagar as suas LUTs.")
                 }
 
                 Section {
@@ -214,7 +228,8 @@ struct SettingsView: View {
     }
 
     private var appVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+        return Purchases.isSideload ? version + " (teste)" : version
     }
 
     private var storageNote: String {

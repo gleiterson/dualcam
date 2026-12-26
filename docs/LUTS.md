@@ -16,12 +16,22 @@
 
 ## Tela do vídeo e da cor (aprovado pelo usuário em 21/12/2026)
 - Barra embaixo do vídeo: Cor, Cortar (só com marcas), Enviar e Instagram em destaque. No ⋯ fica só o que é raro.
-- Barra das camadas só com número e intensidade; o número se repete na miniatura da LUT, para economizar espaço.
+- ~~Barra das camadas só com número e intensidade~~: saiu em 26/12/2026 (veja abaixo).
 - Player próprio (`PlayerControls.swift`): play no meio quando parado, toque na imagem toca ou para, linha do tempo sempre visível. O do iPhone esconde os controles.
 - Setinha recolhe os controles e toca o vídeo grande, com a cor aplicada (como no CapCut).
 - Cor abre com a última cor salva (todas as camadas), só em vídeo sem cor; a escolha "os dois formatos" existe, mas começa sempre em só um (às vezes a pessoa quer editar só um).
 
+## Importar e gerenciar LUTs (aprovado pelo usuário em 26/12/2026)
+- **Motivo:** nem o dono do app achou a importação, que era um ícone sem nome no topo da tela Cor.
+- **Tela Cor:** no lugar da barra das camadas entram as abas "Do app" (abre primeiro) e "Minhas"; "+ Importar" é o último quadro de "Minhas". Descartado: importar no começo da fileira (atrapalha a tela logo de cara).
+- **Camadas na própria miniatura:** o número 1 a 5 fica na LUT. Tocar numa LUT em uso escolhe de qual é a intensidade; tocar de novo na ativa tira. Tocar numa LUT nova troca a ativa (para experimentar várias sem somar); "+ Camada" faz a próxima entrar por cima.
+- **Ajustes › Minhas LUTs:** tela separada, porque Ajustes já é longa. Prévia (segurar mostra o original), importar várias, renomear, apagar uma ou várias. As LUTs do app não aparecem.
+- **Apagar uma LUT usada em "Substituir":** o vídeo continua com a cor e abre como está; pelo FlowTake ela não pode mais ser ajustada. O original continua no Fotos.
+- **Foto da prévia:** "Surf Town", de Frank McKenna (Unsplash, 2017), CC0, sem exigência de crédito: https://commons.wikimedia.org/wiki/File:Surf_Town_(Unsplash).jpg
+- **Pacotes de LUT comprados não entram no app nem no repositório:** a licença não permite redistribuir ou não é conhecida.
+
 ## Radar
+- Abrir um `.cube` direto do WhatsApp ou do Arquivos (Compartilhar › FlowTake).
 - LUT em fotos.
 - LUT ao vivo na câmera (etapa 3).
 - Cortar sem marcas (aparar começo e fim): estudar e combinar a tela antes de codar.

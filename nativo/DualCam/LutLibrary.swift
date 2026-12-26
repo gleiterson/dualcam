@@ -20,7 +20,7 @@ enum LutLibrary {
     /// Em ordem alfabética.
     static func imported() -> [Lut] {
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-        return files.filter { $0.pathExtension == "lut" }.compactMap { url in
+        let all = files.filter { $0.pathExtension == "lut" }.compactMap { url -> Lut? in
             guard let data = try? Data(contentsOf: url),
                   let stored = try? PropertyListDecoder().decode(Stored.self, from: data) else {
                 log("LUT ilegível: \(url.lastPathComponent)")
@@ -30,7 +30,47 @@ enum LutLibrary {
             guard values.count == stored.size * stored.size * stored.size * 3 else { return nil }
             return lut(id: url.lastPathComponent, name: stored.name, cube: LutCube(size: stored.size, values: values))
         }
-        .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        return sorted(all)
+    }
+
+    static func sorted(_ luts: [Lut]) -> [Lut] {
+        luts.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    /// Quantas há, sem abrir os arquivos.
+    static var count: Int {
+        ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.pathExtension == "lut" }.count
+    }
+
+    /// Importa vários de uma vez. `notes` = o que a pessoa precisa saber (erros e LUTs de Log).
+    static func add(_ urls: [URL]) async -> (added: [Lut], notes: String?) {
+        await Task.detached(priority: .userInitiated) { () -> (added: [Lut], notes: String?) in
+            var added: [Lut] = [], notes: [String] = []
+            for url in urls {
+                do { added.append(try add(url)) } catch {
+                    log("ERRO ao importar LUT \(url.lastPathComponent): \(error.localizedDescription)")
+                    notes.append("\(url.lastPathComponent): \(error.localizedDescription).")
+                }
+            }
+            let forLog = added.filter(\.expectsLog)
+            if !forLog.isEmpty {
+                notes.append("\(forLog.map(\.name).joined(separator: ", ")): feita para vídeo em Log. "
+                             + "Nos vídeos do FlowTake a cor sai exagerada; prefira a versão Rec. 709.")
+            }
+            return (added, notes.isEmpty ? nil : notes.joined(separator: "\n"))
+        }.value
+    }
+
+    /// Só o nome muda: os vídeos já salvos encontram a LUT pelo `id`.
+    static func rename(_ lut: Lut, to name: String) throws -> Lut {
+        guard lut.imported else { return lut }
+        let url = folder.appendingPathComponent(lut.id)
+        let old = try PropertyListDecoder().decode(Stored.self, from: try Data(contentsOf: url))
+        let encoder = PropertyListEncoder()
+        encoder.outputFormat = .binary
+        try encoder.encode(Stored(name: name, size: old.size, values: old.values)).write(to: url, options: .atomic)
+        return Self.lut(id: lut.id, name: name, cube: lut.cube)
     }
 
     /// Lê um .cube escolhido no app Arquivos e guarda no app.

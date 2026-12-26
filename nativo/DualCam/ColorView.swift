@@ -27,6 +27,11 @@ struct ColorView: View {
     /// A camada que as miniaturas e a intensidade mudam. Igual a `layers.count` = camada nova, ainda vazia.
     @State private var active = 0
     private static let maxLayers = 5
+    /// A fileira mostra as LUTs do app ou as importadas.
+    private enum Shelf: Hashable { case app, mine }
+    @State private var shelf = Shelf.app
+    /// A LUT para onde a fileira rola (a que acabou de ser importada).
+    @State private var scrollTarget: String?
     @State private var comparing = false
     /// Controles recolhidos: o vídeo ocupa quase a tela toda.
     @State private var minimized = false
@@ -108,11 +113,6 @@ struct ColorView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Fechar") { if hasChanges { askDiscard = true } else { dismiss() } }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        if purchases.hasEverything { showImporter = true } else { openPaywall() }
-                    } label: { Label("Importar LUT", systemImage: "square.and.arrow.down") }
-                }
             }
             .overlay { if saving != nil { savingOverlay } }
         }
@@ -171,15 +171,32 @@ struct ColorView: View {
 
     private var controls: some View {
         VStack(spacing: 14) {
-            layerBar
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: 10) {
-                    tile(nil)
-                    ForEach(luts) { tile($0) }
+            shelfBar
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 10) {
+                        tile(nil)
+                        ForEach(shelf == .app ? Lut.builtIn : imported) { tile($0).id($0.id) }
+                        if shelf == .mine { importTile }
+                    }
+                    .padding(.horizontal, 16)
                 }
-                .padding(.horizontal, 16)
+                .onChange(of: scrollTarget) { _, id in
+                    guard let id else { return }
+                    withAnimation { proxy.scrollTo(id, anchor: .center) }
+                    scrollTarget = nil
+                }
             }
             HStack(spacing: 12) {
+                // Com mais de uma camada, diz de qual é a intensidade.
+                if layers.count > 1, layers.indices.contains(active) {
+                    Text("\(active + 1)")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(.black)
+                        .frame(width: 24, height: 24)
+                        .background(Circle().fill(Color.dcAmber))
+                        .accessibilityLabel("Camada \(active + 1), \(layers[active].name)")
+                }
                 Slider(value: activeIntensity, in: 0...1)
                     .accessibilityLabel("Intensidade")
                     .disabled(selectedID == nil)
@@ -254,63 +271,65 @@ struct ColorView: View {
                 set: { if layers.indices.contains(active) { layers[active].intensity = $0 } })
     }
 
-    /// As camadas, na ordem, só com número e intensidade (o número se repete na miniatura da LUT): tocar escolhe qual mudar, × tira.
-    private var layerBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(layers.indices, id: \.self) { layerChip($0) }
-                if active >= layers.count {
-                    Text(layers.isEmpty ? "Escolha uma LUT" : "\(layers.count + 1) · Escolha a LUT")
-                        .font(.scaled(13, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.85))
-                        .padding(.horizontal, 14)
-                        .frame(minHeight: 44)
-                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.5), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
-                } else if layers.count < Self.maxLayers {
-                    Button { active = layers.count } label: {
-                        Label("Camada", systemImage: "plus")
-                            .font(.scaled(13, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 14)
-                            .frame(minHeight: 44)
-                            .background(Capsule().fill(Color.white.opacity(0.12)))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Adicionar camada")
-                }
-            }
-            .padding(.horizontal, 16)
-        }
-    }
-
-    private func layerChip(_ i: Int) -> some View {
-        let layer = layers[i], on = i == active
-        return HStack(spacing: 0) {
-            Button { active = i } label: {
-                Text("\(i + 1) · \(Self.percent(layer.intensity))")
-                    .font(.scaled(13, weight: .semibold).monospacedDigit())
-                    .lineLimit(1)
-                    .padding(.leading, 14)
-                    .padding(.trailing, on ? 4 : 14)
+    /// De onde vêm as LUTs da fileira e o botão que soma mais uma camada.
+    private var shelfBar: some View {
+        HStack(spacing: 10) {
+            ChoiceBar(options: [Shelf.app, .mine], selection: $shelf) { shelfTitle($0) }
+            let adding = !layers.isEmpty && active >= layers.count
+            Button { active = adding ? layers.count - 1 : layers.count } label: {
+                Label("Camada", systemImage: adding ? "xmark" : "plus")
+                    .font(.scaled(13, weight: .semibold))
+                    .foregroundStyle(adding ? Color.black : Color.white)
+                    .padding(.horizontal, 12)
                     .frame(minHeight: 44)
-                    .contentShape(Rectangle())
+                    .background(Capsule().fill(adding ? Color.dcAmber : Color.white.opacity(0.12)))
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Camada \(i + 1), \(layer.name), \(Self.percent(layer.intensity))")
-            .accessibilityAddTraits(on ? .isSelected : [])
-            if on {
-                Button { removeActive() } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 12, weight: .bold))
-                        .frame(width: 40, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Tirar \(layer.name)")
-            }
+            .fixedSize()
+            .disabled(layers.isEmpty || (layers.count >= Self.maxLayers && !adding))
+            .opacity(layers.isEmpty || (layers.count >= Self.maxLayers && !adding) ? 0.4 : 1)
+            .accessibilityLabel(adding ? "Desistir da nova camada" : "Adicionar camada")
+            .accessibilityHint(adding ? "" : "A próxima LUT tocada entra por cima das outras")
         }
-        .foregroundStyle(on ? Color.black : Color.white)
-        .background(Capsule().fill(on ? Color.dcAmber : Color.white.opacity(0.12)))
+        .padding(.horizontal, 16)
+    }
+
+    /// Mostra em qual aba estão as camadas em uso: "Do app 1·3".
+    private func shelfTitle(_ which: Shelf) -> String {
+        let mine = Set(imported.map(\.id))
+        let used = layers.indices.filter { mine.contains(layers[$0].lut) == (which == .mine) }.map { "\($0 + 1)" }
+        return (which == .app ? "Do app" : "Minhas") + (used.isEmpty ? "" : " " + used.joined(separator: "·"))
+    }
+
+    private var importTile: some View {
+        Button {
+            if purchases.hasEverything { showImporter = true } else { openPaywall() }
+        } label: {
+            VStack(spacing: 6) {
+                Image(systemName: purchases.hasEverything ? "plus" : "lock.fill")
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundStyle(Color.dcAmber)
+                    .frame(width: 68, height: 68)
+                    .overlay(RoundedRectangle(cornerRadius: 10)
+                        .strokeBorder(Color.dcAmber, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
+                Text("Importar")
+                    .font(.scaled(11, weight: .bold))
+                    .foregroundStyle(Color.dcAmber)
+                    .frame(width: 76)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Importar LUTs")
+    }
+
+    /// Tocar numa LUT: em uso, ela vira a camada ativa; já ativa, sai; nova, troca a ativa (ou entra na camada nova).
+    private func tap(_ lut: Lut) {
+        if let i = layers.firstIndex(where: { $0.lut == lut.id }) {
+            if i == active { removeActive() } else { active = i }
+        } else {
+            pick(lut)
+        }
     }
 
     /// Troca a LUT da camada ativa ou preenche a camada nova.
@@ -347,12 +366,11 @@ struct ColorView: View {
     }
 
     private func tile(_ lut: Lut?) -> some View {
-        let on = selectedID == lut?.id
+        let on = lut == nil ? layers.isEmpty : selectedID == lut?.id
         let used = layers.indices.filter { layers[$0].lut == lut?.id }
-        // Com camadas, a primeira miniatura tira só a camada ativa.
-        let none = layers.count > 1 || (layers.count == 1 && active == 1) ? "Nenhuma" : "Original"
+        let none = "Original"
         return Button {
-            if let lut { pick(lut) } else { removeActive() }
+            if let lut { tap(lut) } else { layers = []; active = 0 }
         } label: {
             VStack(spacing: 6) {
                 ZStack {
@@ -396,6 +414,17 @@ struct ColorView: View {
                             .padding(4)
                     }
                 }
+                .overlay(alignment: .bottomTrailing) {
+                    // Tocar de novo na LUT ativa tira a cor.
+                    if lut != nil, on {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.black)
+                            .frame(width: 22, height: 22)
+                            .background(Circle().fill(Color.dcAmber))
+                            .padding(4)
+                    }
+                }
                 Text(lut?.name ?? none)
                     .font(.scaled(11, weight: on ? .bold : .medium))
                     .foregroundStyle(on ? Color.dcAmber : Color.white.opacity(0.85))
@@ -411,6 +440,7 @@ struct ColorView: View {
             }
         }
         .accessibilityLabel((lut?.name ?? none) + (lut.map(locked) == true ? ", bloqueada no modo grátis" : ""))
+        .accessibilityHint(lut != nil && on ? "Toque para tirar" : "")
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
@@ -448,6 +478,7 @@ struct ColorView: View {
             layers = last
         }
         active = max(0, layers.count - 1)
+        if let selectedID, imported.contains(where: { $0.id == selectedID }) { shelf = .mine }
         remember()
         let item = AVPlayerItem(asset: source), filter = preview
         _ = try? await source.load(.tracks, .duration)
@@ -475,43 +506,22 @@ struct ColorView: View {
 
     private func makeThumbs(_ list: [Lut]) async {
         guard let cg = poster?.cgImage else { return }
-        let made = await Task.detached(priority: .userInitiated) { () -> [String: UIImage] in
-            let context = CIContext(), base = CIImage(cgImage: cg)
-            var out: [String: UIImage] = [:]
-            for lut in list {
-                if let image = context.createCGImage(LutFilter(lut.cube).apply(base), from: base.extent) {
-                    out[lut.id] = UIImage(cgImage: image)
-                }
-            }
-            return out
-        }.value
-        thumbs.merge(made) { $1 }
+        thumbs.merge(await LutThumbs.make(list, from: cg)) { $1 }
     }
 
     // MARK: Importar
 
     private func importFiles(_ urls: [URL]) {
         Task {
-            let (added, problems) = await Task.detached(priority: .userInitiated) { () -> ([Lut], [String]) in
-                var added: [Lut] = [], problems: [String] = []
-                for url in urls {
-                    do { added.append(try LutLibrary.add(url)) } catch {
-                        log("ERRO ao importar LUT \(url.lastPathComponent): \(error.localizedDescription)")
-                        problems.append("\(url.lastPathComponent): \(error.localizedDescription).")
-                    }
-                }
-                return (added, problems)
-            }.value
-            imported = (imported + added).sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-            await makeThumbs(added)
-            if let first = added.first { pick(first) }
-            var notes = problems
-            let forLog = added.filter(\.expectsLog)
-            if !forLog.isEmpty {
-                notes.append("\(forLog.map(\.name).joined(separator: ", ")): feita para vídeo em Log. "
-                             + "Nos vídeos do FlowTake a cor sai exagerada; prefira a versão Rec. 709.")
+            let result = await LutLibrary.add(urls)
+            imported = LutLibrary.sorted(imported + result.added)
+            await makeThumbs(result.added)
+            if let first = result.added.first {
+                shelf = .mine
+                pick(first)
+                scrollTarget = first.id
             }
-            if !notes.isEmpty { message = notes.joined(separator: "\n") }
+            message = result.notes
         }
     }
 
