@@ -291,11 +291,11 @@ struct Teste {
         let context = CIContext(), srgb = CGColorSpace(name: CGColorSpace.sRGB)!
         let samples: [SIMD3<Float>] = [[0.5, 0.5, 0.5], [0.78, 0.58, 0.47], [0.2, 0.6, 0.25], [0.15, 0.25, 0.7], [0.08, 0.08, 0.08], [0.95, 0.95, 0.95]]
         // Faixas verticais de cor, como o app fotografa: quadro Rec. 709 → sRGB.
-        func strip(_ lut: LutFilter?) -> CIImage {
+        func strip() -> CIImage {
             var all = CIImage.empty()
             for (i, c) in samples.enumerated() {
                 let one = CIImage(cvPixelBuffer: buffer(c))
-                all = (lut?.apply(one) ?? one).transformed(by: CGAffineTransform(translationX: CGFloat(i) * 64, y: 0)).composited(over: all)
+                all = one.transformed(by: CGAffineTransform(translationX: CGFloat(i) * 64, y: 0)).composited(over: all)
             }
             return all
         }
@@ -316,7 +316,7 @@ struct Teste {
         }
         let area = CGRect(x: 0, y: 0, width: 64 * samples.count, height: 64)
         // Guardada deitada, com a marca de giro: a pessoa vê as faixas em pé.
-        let lying = strip(nil).cropped(to: area).oriented(.left)
+        let lying = strip().cropped(to: area).oriented(.left)
         let cg = context.createCGImage(lying, from: lying.extent, format: .RGBA8, colorSpace: srgb)!
         let source = folder.appendingPathComponent("foto.jpg")
         let writer = CGImageDestinationCreateWithURL(source as CFURL, "public.jpeg" as CFString, 1, nil)!
@@ -341,8 +341,12 @@ struct Teste {
             check(image.width == Int(area.width) && image.height == 64 && turn == 1, "foto \(name): em pé, \(image.width)x\(image.height), giro \(turn)")
             let date = (info[kCGImagePropertyExifDictionary] as? [CFString: Any])?[kCGImagePropertyExifDateTimeOriginal] as? String
             check(date == "2026:12:26 10:00:00", "foto \(name): data da original mantida")
-            let video = context.createCGImage(strip(LutFilter(cube)), from: area, format: .RGBA8, colorSpace: srgb)!
-            let d = gap(pixels(image), pixels(video))
+            // Cada cor do vídeo sozinha: juntas, uma faixa somaria brilho na vizinha.
+            let video = samples.map { c -> SIMD3<Float> in
+                let one = LutFilter(cube).apply(CIImage(cvPixelBuffer: buffer(c)))
+                return pixels(context.createCGImage(one, from: one.extent, format: .RGBA8, colorSpace: srgb)!)[0]
+            }
+            let d = gap(pixels(image), video)
             check(d <= 5, "foto \(name): igual ao vídeo, diferença de até \(d) em 255")
             let screen = LutPhoto.open(source, longSide: 200).flatMap { LutPhoto.preview($0, lut: LutFilter(cube)) }
             let s = screen.map { gap(pixels($0), pixels(image)) } ?? 99
