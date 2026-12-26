@@ -4,12 +4,25 @@ on:
     inputs:
       mac: { type: string, default: macos-26 }
 jobs:
-  foto:
+  telas:
     runs-on: ${{ inputs.mac }}
-    timeout-minutes: 15
+    timeout-minutes: 58
+    strategy: { fail-fast: false, matrix: { t: [iPhone-SE-3rd-generation, iPhone-17-Pro] } }
     defaults: { run: { working-directory: nativo } }
     steps:
       - uses: actions/checkout@v4
       - run: |
           XC=$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1); sudo xcode-select -s "$XC/Contents/Developer"
-          swiftc -O -parse-as-library DualCam/FrameRenderer.swift DualCam/TrackWriter.swift DualCam/Lut.swift DualCam/LutExport.swift testes/lut/Teste.swift -o /tmp/t && /tmp/t
+          brew install xcodegen && xcodegen generate
+          mkdir -p /tmp/shots; chmod 777 /tmp/shots
+          xcodebuild build-for-testing -project DualCam.xcodeproj -scheme DualCam -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO SWIFT_ACTIVE_COMPILATION_CONDITIONS="SIDELOAD DEBUG" > x.log 2>&1 || { grep error: x.log; exit 1; }
+      - run: |
+          for T in ${{ matrix.t }}; do
+            ID=$(xcrun simctl create t-$T com.apple.CoreSimulator.SimDeviceType.$T) || continue
+            xcrun simctl boot $ID; xcrun simctl bootstatus $ID -b > /dev/null
+            TEST_RUNNER_DEV=$T xcodebuild test-without-building -project DualCam.xcodeproj -scheme DualCam -destination "id=$ID" -derivedDataPath build 2>&1 | grep -E "SYS|FALTOU|failed|passed|error:" | tail -40
+            xcrun simctl shutdown $ID
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "telas-${{ matrix.t }}", path: /tmp/shots }
