@@ -27,7 +27,7 @@ struct LutsView: View {
     @State private var showPaywall = false
     @State private var message: String?
 
-    private let columns = [GridItem(.adaptive(minimum: 100), spacing: 12)]
+    private let columns = [GridItem(.adaptive(minimum: 100), spacing: 12, alignment: .top)]
     private var current: Lut? { luts.first { $0.id == shown } }
 
     var body: some View {
