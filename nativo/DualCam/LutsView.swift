@@ -79,7 +79,7 @@ struct LutsView: View {
             Button("Apagar", role: .destructive) { remove(list) }
             Button("Cancelar", role: .cancel) {}
         } message: { _ in
-            Text("Os vídeos já salvos continuam com a cor, mas ela não poderá mais ser ajustada pelo FlowTake.")
+            Text("Os vídeos e as fotos já salvos continuam com a cor, mas ela não poderá mais ser ajustada pelo FlowTake.")
         }
         .alert("Renomear LUT", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }),
                presenting: renaming) { lut in

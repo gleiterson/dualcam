@@ -149,17 +149,7 @@ struct AssetViewer: View {
                     if let player {
                         VStack(spacing: 8) {
                             VideoPlayer(player: player)
-                                .overlay(alignment: .top) {
-                                    if let jumpNotice {
-                                        Text(jumpNotice)
-                                            .font(.footnote.weight(.semibold))
-                                            .padding(.horizontal, 12).padding(.vertical, 6)
-                                            .background(.ultraThinMaterial, in: Capsule())
-                                            .padding(.top, 10)
-                                            .transition(.opacity)
-                                            .allowsHitTesting(false)
-                                    }
-                                }
+                                .overlay(alignment: .top) { notice }
                             MarkerChips(markers: marks, tint: tint) { t in
                                 player.seek(to: MarkerChips.seekTime(for: t))
                                 player.play()
@@ -186,7 +176,12 @@ struct AssetViewer: View {
                         ProgressView()
                     }
                 } else if let image {
-                    Image(uiImage: image).resizable().scaledToFit()
+                    VStack(spacing: 8) {
+                        Image(uiImage: image).resizable().scaledToFit()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .overlay(alignment: .top) { notice }
+                        actionBar
+                    }
                 } else {
                     ProgressView()
                 }
@@ -212,17 +207,6 @@ struct AssetViewer: View {
                     } label: { Image(systemName: "ellipsis.circle") }
                     .accessibilityLabel("Mais opções")
                     .disabled(working)
-                }
-                // No vídeo, Enviar fica na barra de baixo.
-                if asset.mediaType != .video {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        if preparingShare {
-                            ProgressView()
-                        } else {
-                            Button { sendAsIs() } label: { Image(systemName: "square.and.arrow.up") }
-                                .accessibilityLabel("Enviar")
-                        }
-                    }
                 }
             }
         }
@@ -260,8 +244,9 @@ struct AssetViewer: View {
         }
         .fullScreenCover(isPresented: $showColor) {
             ColorView(asset: asset, sibling: sibling) { notice in
-                // O vídeo mudou no lugar: mostra a versão nova.
+                // O vídeo ou a foto mudou no lugar: mostra a versão nova.
                 Task {
+                    if asset.mediaType != .video { image = await PhotoLibrary.fullImage(for: asset) ?? image }
                     player?.replaceCurrentItem(with: await PhotoLibrary.playerItem(for: asset))
                     withAnimation { jumpNotice = notice }
                     try? await Task.sleep(for: .seconds(2.5))
@@ -294,9 +279,22 @@ struct AssetViewer: View {
         }
     }
 
+    @ViewBuilder
+    private var notice: some View {
+        if let jumpNotice {
+            Text(jumpNotice)
+                .font(.footnote.weight(.semibold))
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .background(.ultraThinMaterial, in: Capsule())
+                .padding(.top, 10)
+                .transition(.opacity)
+                .allowsHitTesting(false)
+        }
+    }
+
     // MARK: Barra de ações
 
-    /// O que se faz com o vídeo, com nome e a um toque (docs/ERROS_CONHECIDOS.md, comportamentos aprovados).
+    /// O que se faz com o vídeo ou a foto, com nome e a um toque (docs/ERROS_CONHECIDOS.md, comportamentos aprovados).
     private var actionBar: some View {
         VStack(spacing: 8) {
             HStack(spacing: 8) {
@@ -310,15 +308,18 @@ struct AssetViewer: View {
                 // O original só é copiado quando a pessoa toca em Enviar (vídeos 4K pesam GBs).
                 barButton("Enviar", icon: "square.and.arrow.up", busy: preparingShare) { sendAsIs() }
             }
-            Button { sendToInstagram() } label: {
-                Label("Instagram", systemImage: "camera")
-                    .font(.headline)
-                    .foregroundStyle(.black)
-                    .frame(maxWidth: .infinity, minHeight: 50)
-                    .background(RoundedRectangle(cornerRadius: 14).fill(Color.dcAmber))
+            // O atalho do Instagram só foi testado com vídeo.
+            if asset.mediaType == .video {
+                Button { sendToInstagram() } label: {
+                    Label("Instagram", systemImage: "camera")
+                        .font(.headline)
+                        .foregroundStyle(.black)
+                        .frame(maxWidth: .infinity, minHeight: 50)
+                        .background(RoundedRectangle(cornerRadius: 14).fill(Color.dcAmber))
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Abre este vídeo no Instagram")
             }
-            .buttonStyle(.plain)
-            .accessibilityHint("Abre este vídeo no Instagram")
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 10)

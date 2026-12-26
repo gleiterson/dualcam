@@ -3,12 +3,12 @@ import Photos
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Cor de um vídeo do álbum: escolhe as LUTs (em camadas), ajusta a intensidade de cada uma e salva no lugar ou numa cópia.
+/// Cor de um vídeo ou de uma foto do álbum: escolhe as LUTs (em camadas), ajusta a intensidade de cada uma e salva no lugar ou numa cópia.
 struct ColorView: View {
     let asset: PHAsset
     /// O outro formato do mesmo take.
     let sibling: PHAsset?
-    /// O vídeo foi alterado no lugar (com o aviso para mostrar).
+    /// O item foi alterado no lugar (com o aviso para mostrar).
     var onReplace: (String) -> Void = { _ in }
 
     @EnvironmentObject private var purchases: Purchases
@@ -18,6 +18,9 @@ struct ColorView: View {
     @State private var player: AVPlayer?
     @State private var clock = PlayerClock()
     @State private var composition: AVVideoComposition?
+    /// Foto: a original reduzida e ela com a cor.
+    @State private var photo: CIImage?
+    @State private var photoShown: CGImage?
     @State private var preview = LutFilter()
     @State private var poster: UIImage?
     @State private var thumbs: [String: UIImage] = [:]
@@ -61,6 +64,8 @@ struct ColorView: View {
     @State private var saved: [URL] = []        // guardados até o aviso fechar (para "Enviar")
     @State private var shareItems: [URL] = []
 
+    private var isPhoto: Bool { asset.mediaType == .image }
+    private var isReady: Bool { isPhoto ? photo != nil : player != nil }
     private var luts: [Lut] { Lut.builtIn + imported }
     private var selectedID: String? { layers.indices.contains(active) ? layers[active].lut : nil }
     private func locked(_ lut: Lut) -> Bool { !lut.free && !purchases.hasEverything }
@@ -83,7 +88,7 @@ struct ColorView: View {
         var ready: Bool
     }
     private var look: Look {
-        Look(layers: comparing ? [] : layers, ready: composition != nil)
+        Look(layers: comparing ? [] : layers, ready: composition != nil || photo != nil)
     }
 
     var body: some View {
@@ -91,11 +96,19 @@ struct ColorView: View {
             VStack(spacing: 8) {
                 ZStack {
                     Color.black
-                    if let player { PlayerScreen(player: player, clock: clock) } else { ProgressView() }
+                    if let photoShown {
+                        Image(decorative: photoShown, scale: 1).resizable().scaledToFit()
+                            .accessibilityElement()
+                            .accessibilityLabel("Prévia da foto")
+                    } else if let player {
+                        PlayerScreen(player: player, clock: clock)
+                    } else if message == nil {
+                        ProgressView()
+                    }
                 }
                 .frame(maxHeight: .infinity)
                 HStack(spacing: 10) {
-                    PlayerBar(clock: clock).disabled(player == nil)
+                    if isPhoto { Spacer() } else { PlayerBar(clock: clock).disabled(player == nil) }
                     if minimized { compareButton.disabled(layers.isEmpty).opacity(layers.isEmpty ? 0.4 : 1) }
                     minimizeButton
                 }
@@ -153,7 +166,8 @@ struct ColorView: View {
             Text("A escolha ainda não foi salva.")
         }
         .alert("Salvar", isPresented: $askHow) {
-            Button(both && sibling != nil ? "Substituir os dois vídeos" : "Substituir este vídeo") { save(.replace) }
+            Button(both && sibling != nil ? "Substituir \(isPhoto ? "as duas fotos" : "os dois vídeos")"
+                                          : "Substituir \(isPhoto ? "esta foto" : "este vídeo")") { save(.replace) }
             Button("Criar cópia") { save(.copy) }
             Button("Cancelar", role: .cancel) {}
         } message: {
@@ -254,7 +268,7 @@ struct ColorView: View {
     private var minimizeButton: some View {
         Button {
             withAnimation(.easeInOut(duration: 0.25)) { minimized.toggle() }
-            if minimized { clock.play() }
+            if minimized, !isPhoto { clock.play() }
         } label: {
             Image(systemName: minimized ? "chevron.up" : "chevron.down")
                 .font(.system(size: 16, weight: .bold))
@@ -263,7 +277,7 @@ struct ColorView: View {
                 .background(Circle().fill(Color.white.opacity(0.12)))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(minimized ? "Mostrar controles" : "Ver o vídeo grande")
+        .accessibilityLabel(minimized ? "Mostrar controles" : (isPhoto ? "Ver a foto grande" : "Ver o vídeo grande"))
     }
 
     private var activeIntensity: Binding<Double> {
@@ -353,7 +367,7 @@ struct ColorView: View {
     private func remember() { start = layers }
 
     private var canSave: Bool {
-        guard player != nil else { return false }
+        guard isReady else { return false }
         return layers.isEmpty ? current != nil : layers.contains { $0.intensity > 0 }
     }
 
@@ -462,8 +476,9 @@ struct ColorView: View {
         imported = await Task.detached(priority: .userInitiated) { LutLibrary.imported() }.value
         await makeThumbs(luts)
         let opened = await PhotoLibrary.editingInput(for: asset, known: Set(luts.map(\.id)))
-        guard let opened, let source = opened.audiovisualAsset else {
-            message = "Não consegui abrir este vídeo."
+        let source = opened?.audiovisualAsset, file = opened?.fullSizeImageURL
+        guard let opened, isPhoto ? file != nil : source != nil else {
+            message = isPhoto ? "Não consegui abrir esta foto." : "Não consegui abrir este vídeo."
             return
         }
         input = opened
@@ -480,6 +495,12 @@ struct ColorView: View {
         active = max(0, layers.count - 1)
         if let selectedID, imported.contains(where: { $0.id == selectedID }) { shelf = .mine }
         remember()
+        if let file, isPhoto {
+            photo = await Task.detached(priority: .userInitiated) { LutPhoto.open(file, longSide: 1600) }.value
+            if photo == nil { message = "Não consegui abrir esta foto." }
+            return
+        }
+        guard let source else { return }
         let item = AVPlayerItem(asset: source), filter = preview
         _ = try? await source.load(.tracks, .duration)
         let made = await Task.detached(priority: .userInitiated) { LutExporter.preview(source, lut: filter) }.value
@@ -496,6 +517,14 @@ struct ColorView: View {
         try? await Task.sleep(for: .milliseconds(30))
         guard !Task.isCancelled else { return }
         let list = comparing ? [] : cubes(layers)
+        if isPhoto {
+            guard let photo else { return }
+            let made = await Task.detached(priority: .userInitiated) {
+                LutPhoto.preview(photo, lut: LutFilter(LutCube.stack(list)))
+            }.value
+            if !Task.isCancelled { photoShown = made }
+            return
+        }
         let ready = await Task.detached(priority: .userInitiated) { LutFilter(LutCube.stack(list)) }.value
         guard !Task.isCancelled else { return }
         preview.take(ready)
@@ -551,9 +580,9 @@ struct ColorView: View {
                     finishReplacing("Original de volta")
                 case .replace:
                     try await replace(sources, layers: chosen)
-                    log("Cor aplicada no lugar: \(Self.describe(chosen)) • \(sources.count) vídeo(s)")
+                    log("Cor aplicada no lugar: \(Self.describe(chosen)) • \(sources.count) \(isPhoto ? "foto(s)" : "vídeo(s)")")
                     keep(chosen)
-                    finishReplacing(sources.count > 1 ? "Cor aplicada nos dois vídeos" : "Cor aplicada")
+                    finishReplacing(sources.count > 1 ? "Cor aplicada \(isPhoto ? "nas duas fotos" : "nos dois vídeos")" : "Cor aplicada")
                 case .copy:
                     let files = try await copy(sources, layers: chosen)
                     saved = files
@@ -586,6 +615,7 @@ struct ColorView: View {
     /// Gera o arquivo de cada vídeo, sempre a partir do original quando a cor atual é do FlowTake.
     private func render(_ sources: [PHAsset], layers: [ColorEdit.Layer],
                         to place: (PHAsset, PHContentEditingInput) throws -> URL) async throws {
+        if isPhoto { return try await renderPhotos(sources, layers: layers, to: place) }
         let known = Set(luts.map(\.id)), looks = cubes(layers)
         let cube = await Task.detached(priority: .userInitiated) { LutCube.stack(looks) }.value
         let total = max(sources.reduce(0) { $0 + $1.duration }, 0.01)
@@ -609,6 +639,24 @@ struct ColorView: View {
         }
     }
 
+    private func renderPhotos(_ sources: [PHAsset], layers: [ColorEdit.Layer],
+                              to place: (PHAsset, PHContentEditingInput) throws -> URL) async throws {
+        let known = Set(luts.map(\.id)), looks = cubes(layers)
+        let filter = await Task.detached(priority: .userInitiated) { LutFilter(LutCube.stack(looks)) }.value
+        for (i, source) in sources.enumerated() {
+            try Task.checkCancellation()
+            var opened = source.localIdentifier == asset.localIdentifier ? self.input : nil
+            if opened == nil { opened = await PhotoLibrary.editingInput(for: source, known: known) }
+            guard let input = opened, let file = input.fullSizeImageURL else { throw LutExporter.Failure.stopped("a foto não abriu") }
+            let url = try place(source, input), begin = Date()
+            try await Task.detached(priority: .userInitiated) { try LutPhoto.export(file, to: url, lut: filter) }.value
+            withExtendedLifetime(input) {}
+            progress = Double(i + 1) / Double(sources.count)
+            log("Foto com cor: \(url.lastPathComponent) • \(Self.describe(layers)) • \(String(format: "%.1f", Date().timeIntervalSince(begin))) s")
+        }
+        try Task.checkCancellation()
+    }
+
     /// Entrega ao Fotos, medindo o tempo: esta parte é do iPhone e não tem porcentagem.
     private func store(_ work: () async throws -> Void) async throws {
         storing = true
@@ -625,7 +673,7 @@ struct ColorView: View {
             let output = PHContentEditingOutput(contentEditingInput: input)
             output.adjustmentData = recipe
             edits.append((PhotoLibrary.fresh(source), output))
-            return try output.renderedContentURL(for: .quickTimeMovie)
+            return try output.renderedContentURL(for: isPhoto ? .jpeg : .quickTimeMovie)
         }
         try await store { try await PhotoLibrary.replace(edits) }
     }
@@ -637,8 +685,10 @@ struct ColorView: View {
         var files: [URL] = [], names: [(original: String, copy: String)] = []
         do {
             try await render(sources, layers: layers) { source, _ in
-                let original = PhotoLibrary.filename(of: source) ?? "FlowTake.mp4"
-                let name = Self.copyName(of: original, tag: tag)
+                let original = PhotoLibrary.filename(of: source) ?? (isPhoto ? "FlowTake.jpg" : "FlowTake.mp4")
+                var name = Self.copyName(of: original, tag: tag)
+                // A cópia da foto é sempre JPEG, mesmo que a original seja HEIC.
+                if isPhoto { name = (name as NSString).deletingPathExtension + ".jpg" }
                 files.append(folder.appendingPathComponent(name))
                 names.append((original, name))
                 return folder.appendingPathComponent(name)
@@ -649,6 +699,7 @@ struct ColorView: View {
             throw error
         }
         // A cópia tem a mesma duração: as marcas continuam valendo.
+        if isPhoto { return files }
         for n in names {
             MarkerStore.save(MarkerStore.markers(forFilename: n.original), key: MarkerStore.key(forFilename: n.copy))
         }

@@ -26,6 +26,7 @@ struct Teste {
         layers()
         try await copy()
         try await shadows()
+        try photos()
         print(failures == 0 ? "LUT: OK" : "::error::LUT: \(failures) falha(s)")
         exit(failures == 0 ? 0 : 1)
     }
@@ -278,6 +279,76 @@ struct Teste {
             let b = CMFormatDescriptionGetExtension(fb, extensionKey: key).map { "\($0)" } ?? "-"
             check(a == b, "sombras: marca \(key) \(a) → \(b)")
         }
+    }
+
+    // MARK: Foto
+
+    /// A foto tem que sair com a cor do vídeo, em pé, do mesmo tamanho e com a data da original.
+    static func photos() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("teste-foto-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let context = CIContext(), srgb = CGColorSpace(name: CGColorSpace.sRGB)!
+        let samples: [SIMD3<Float>] = [[0.5, 0.5, 0.5], [0.78, 0.58, 0.47], [0.2, 0.6, 0.25], [0.15, 0.25, 0.7], [0.08, 0.08, 0.08], [0.95, 0.95, 0.95]]
+        // Faixas verticais de cor, como o app fotografa: quadro Rec. 709 → sRGB.
+        func strip(_ lut: LutFilter?) -> CIImage {
+            var all = CIImage.empty()
+            for (i, c) in samples.enumerated() {
+                let one = CIImage(cvPixelBuffer: buffer(c))
+                all = (lut?.apply(one) ?? one).transformed(by: CGAffineTransform(translationX: CGFloat(i) * 64, y: 0)).composited(over: all)
+            }
+            return all
+        }
+        func pixels(_ image: CGImage) -> [SIMD3<Float>] {
+            var raw = [UInt8](repeating: 0, count: image.width * image.height * 4)
+            let w = image.width, h = image.height
+            raw.withUnsafeMutableBytes { p in
+                CGContext(data: p.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: srgb,
+                          bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+            }
+            return samples.indices.map { i in
+                let k = (h / 2 * w + (2 * i + 1) * w / (samples.count * 2)) * 4
+                return SIMD3(Float(raw[k]), Float(raw[k + 1]), Float(raw[k + 2]))
+            }
+        }
+        func gap(_ a: [SIMD3<Float>], _ b: [SIMD3<Float>]) -> Float {
+            zip(a, b).map { max(abs($0.x - $1.x), abs($0.y - $1.y), abs($0.z - $1.z)) }.max() ?? 99
+        }
+        let area = CGRect(x: 0, y: 0, width: 64 * samples.count, height: 64)
+        // Guardada deitada, com a marca de giro: a pessoa vê as faixas em pé.
+        let lying = strip(nil).cropped(to: area).oriented(.left)
+        let cg = context.createCGImage(lying, from: lying.extent, format: .RGBA8, colorSpace: srgb)!
+        let source = folder.appendingPathComponent("foto.jpg")
+        let writer = CGImageDestinationCreateWithURL(source as CFURL, "public.jpeg" as CFString, 1, nil)!
+        CGImageDestinationAddImage(writer, cg, [kCGImagePropertyOrientation: CGImagePropertyOrientation.right.rawValue,
+                                                kCGImageDestinationLossyCompressionQuality: 1,
+                                                kCGImagePropertyExifDictionary: [kCGImagePropertyExifDateTimeOriginal: "2026:12:26 10:00:00"]] as CFDictionary)
+        check(CGImageDestinationFinalize(writer), "foto de teste criada")
+        let before = try Data(contentsOf: source)
+
+        let all = Lut.builtIn
+        let cases: [(String, [(cube: LutCube, intensity: Double)])] = [
+            ("sem LUT", []), ("P&B", [(cube: all[2].cube, intensity: 1)]),
+            ("Teal 50% + Vintage", [(cube: all[3].cube, intensity: 0.5), (cube: all[4].cube, intensity: 1)])
+        ]
+        for (i, (name, list)) in cases.enumerated() {
+            let cube = LutCube.stack(list), dst = folder.appendingPathComponent("f\(i).jpg")
+            try LutPhoto.export(source, to: dst, lut: LutFilter(cube))
+            let file = CGImageSourceCreateWithURL(dst as CFURL, nil)!
+            let info = CGImageSourceCopyPropertiesAtIndex(file, 0, nil) as! [CFString: Any]
+            let image = CGImageSourceCreateImageAtIndex(file, 0, nil)!
+            let turn = (info[kCGImagePropertyOrientation] as? Int) ?? 1
+            check(image.width == Int(area.width) && image.height == 64 && turn == 1, "foto \(name): em pé, \(image.width)x\(image.height), giro \(turn)")
+            let date = (info[kCGImagePropertyExifDictionary] as? [CFString: Any])?[kCGImagePropertyExifDateTimeOriginal] as? String
+            check(date == "2026:12:26 10:00:00", "foto \(name): data da original mantida")
+            let video = context.createCGImage(strip(LutFilter(cube)), from: area, format: .RGBA8, colorSpace: srgb)!
+            let d = gap(pixels(image), pixels(video))
+            check(d <= 5, "foto \(name): igual ao vídeo, diferença de até \(d) em 255")
+            let screen = LutPhoto.open(source, longSide: 200).flatMap { LutPhoto.preview($0, lut: LutFilter(cube)) }
+            let s = screen.map { gap(pixels($0), pixels(image)) } ?? 99
+            check(s <= 4, "foto \(name): tela Cor igual ao arquivo, diferença de até \(s) em 255")
+        }
+        check(try Data(contentsOf: source) == before, "foto original intacta")
     }
 
     // MARK: Cópia do vídeo

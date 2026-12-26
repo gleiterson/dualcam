@@ -47,7 +47,7 @@ enum PhotoLibrary {
         return PHAssetCollection.fetchAssetCollections(with: .album, subtype: .any, options: options).firstObject
     }
 
-    /// Salva cortes no álbum. Cada grupo (o mesmo trecho em 9:16 e 16:9) recebe a mesma data,
+    /// Salva cortes e cópias com cor (vídeo ou foto) no álbum. Cada grupo (o mesmo trecho em 9:16 e 16:9) recebe a mesma data,
     /// e grupos diferentes ficam 2 s afastados, para a galeria juntar certo.
     static func saveClips(_ groups: [[URL]]) async throws {
         let collection = try await album()
@@ -60,7 +60,7 @@ enum PhotoLibrary {
                     request.creationDate = base.addingTimeInterval(Double(i) * 2)
                     let options = PHAssetResourceCreationOptions()
                     options.originalFilename = url.lastPathComponent
-                    request.addResource(with: .video, fileURL: url, options: options)
+                    request.addResource(with: url.pathExtension.lowercased() == "jpg" ? .photo : .video, fileURL: url, options: options)
                     if let p = request.placeholderForCreatedAsset { placeholders.append(p) }
                 }
             }
@@ -130,7 +130,7 @@ enum PhotoLibrary {
 
     // MARK: Edição no lugar (o Fotos guarda o original)
 
-    /// Abre o vídeo para editar. Se a cor atual foi posta pelo FlowTake com LUTs de `known`, vem o
+    /// Abre o vídeo ou a foto para editar. Se a cor atual foi posta pelo FlowTake com LUTs de `known`, vem o
     /// original e a receita da edição; senão, vem o vídeo como está hoje.
     static func editingInput(for asset: PHAsset, known: Set<String>) async -> PHContentEditingInput? {
         let options = PHContentEditingInputRequestOptions()
@@ -177,7 +177,7 @@ enum PhotoLibrary {
             let options = PHImageRequestOptions()
             options.deliveryMode = .highQualityFormat
             options.isNetworkAccessAllowed = true
-            PHImageManager.default().requestImage(for: asset, targetSize: PHImageManagerMaximumSize,
+            PHImageManager.default().requestImage(for: fresh(asset), targetSize: PHImageManagerMaximumSize,
                                                   contentMode: .aspectFit, options: options) { image, _ in
                 continuation.resume(returning: image)
             }

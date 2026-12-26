@@ -227,3 +227,45 @@ private final class StopFlag: @unchecked Sendable {
     var isSet: Bool { lock.lock(); defer { lock.unlock() }; return value }
     func set() { lock.lock(); value = true; lock.unlock() }
 }
+
+/// A cor nas fotos, com o mesmo filtro dos vídeos. O arquivo de origem não é alterado.
+enum LutPhoto {
+    private static let context = CIContext(options: [.cacheIntermediates: false])
+
+    /// A foto já em pé. `longSide` reduz para a prévia.
+    static func open(_ url: URL, longSide: CGFloat? = nil) -> CIImage? {
+        guard let image = CIImage(contentsOf: url, options: [.applyOrientationProperty: true]) else { return nil }
+        guard let longSide else { return image }
+        let k = longSide / max(image.extent.width, image.extent.height, 1)
+        guard k < 1 else { return image }
+        let small = image.transformed(by: CGAffineTransform(scaleX: k, y: k))
+        // Desenha uma vez: arrastar a intensidade não reabre nem reduz a foto grande.
+        guard let cg = context.createCGImage(small, from: small.extent.integral.insetBy(dx: 1, dy: 1), format: .RGBA8, colorSpace: space(of: image)) else { return nil }
+        return CIImage(cgImage: cg)
+    }
+
+    /// A foto com a cor, para a tela.
+    static func preview(_ image: CIImage, lut: LutFilter) -> CGImage? {
+        context.createCGImage(lut.apply(image), from: image.extent, format: .RGBA8, colorSpace: space(of: image))
+    }
+
+    /// Cria o JPEG com a cor, no tamanho da foto e com os mesmos dados (data, câmera).
+    static func export(_ source: URL, to dst: URL, lut: LutFilter) throws {
+        guard let image = open(source) else { throw LutExporter.Failure.stopped("a foto não abriu") }
+        var info = image.properties
+        // A imagem já sai em pé: sem isto, ela giraria de novo.
+        info[kCGImagePropertyOrientation as String] = 1
+        if var tiff = info[kCGImagePropertyTIFFDictionary as String] as? [String: Any] {
+            tiff[kCGImagePropertyTIFFOrientation as String] = 1
+            info[kCGImagePropertyTIFFDictionary as String] = tiff
+        }
+        let quality = CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String)
+        try context.writeJPEGRepresentation(of: lut.apply(image).settingProperties(info), to: dst,
+                                            colorSpace: space(of: image), options: [quality: 0.95])
+    }
+
+    private static func space(of image: CIImage) -> CGColorSpace {
+        if let s = image.colorSpace, s.model == .rgb, s.supportsOutput { return s }
+        return CGColorSpace(name: CGColorSpace.sRGB)!
+    }
+}

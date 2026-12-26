@@ -30,8 +30,12 @@
 - **Foto da prévia:** "Surf Town", de Frank McKenna (Unsplash, 2017), CC0, sem exigência de crédito: https://commons.wikimedia.org/wiki/File:Surf_Town_(Unsplash).jpg
 - **Pacotes de LUT comprados não entram no app nem no repositório:** a licença não permite redistribuir ou não é conhecida.
 
+## Cor nas fotos (pedido do usuário, 26/12/2026)
+- Mesma tela, LUTs, camadas e intensidade dos vídeos, com "substituir ou criar cópia" e os dois formatos de uma vez. Sem play nem linha do tempo.
+- A foto aberta no álbum ganhou a barra com Cor e Enviar. O atalho do Instagram continua só no vídeo: não foi testado com foto.
+- Sai em JPEG (qualidade 95), no tamanho e com os dados da original (`LutPhoto`). O teste exige a mesma cor do vídeo.
+
 ## Radar
 - Abrir um `.cube` direto do WhatsApp ou do Arquivos (Compartilhar › FlowTake).
-- LUT em fotos.
 - LUT ao vivo na câmera (etapa 3).
 - Cortar sem marcas (aparar começo e fim): estudar e combinar a tela antes de codar.
