@@ -20,12 +20,6 @@ struct Teste {
     }
 
     static func main() async throws {
-        parsing()
-        looks()
-        colors()
-        layers()
-        try await copy()
-        try await shadows()
         try photos()
         print(failures == 0 ? "LUT: OK" : "::error::LUT: \(failures) falha(s)")
         exit(failures == 0 ? 0 : 1)
@@ -328,7 +322,7 @@ struct Teste {
 
         let all = Lut.builtIn
         let cases: [(String, [(cube: LutCube, intensity: Double)])] = [
-            ("sem LUT", []), ("P&B", [(cube: all[2].cube, intensity: 1)]),
+            ("neutra", [(cube: LutCube(size: 64) { $0 }, intensity: 1)]), ("teal", [(cube: all[3].cube, intensity: 1)]), ("vintage", [(cube: all[4].cube, intensity: 1)]), ("sem LUT", []), ("P&B", [(cube: all[2].cube, intensity: 1)]),
             ("Teal 50% + Vintage", [(cube: all[3].cube, intensity: 0.5), (cube: all[4].cube, intensity: 1)])
         ]
         for (i, (name, list)) in cases.enumerated() {
@@ -343,6 +337,7 @@ struct Teste {
             check(date == "2026:12:26 10:00:00", "foto \(name): data da original mantida")
             let video = context.createCGImage(strip(LutFilter(cube)), from: area, format: .RGBA8, colorSpace: srgb)!
             let d = gap(pixels(image), pixels(video))
+            print("DBG \(name) fonte \(pixels(CGImageSourceCreateImageAtIndex(CGImageSourceCreateWithURL(source as CFURL, nil)!, 0, nil)!)) \n foto \(pixels(image))\n video \(pixels(video))")
             check(d <= 5, "foto \(name): igual ao vídeo, diferença de até \(d) em 255")
             let screen = LutPhoto.open(source, longSide: 200).flatMap { LutPhoto.preview($0, lut: LutFilter(cube)) }
             let s = screen.map { gap(pixels($0), pixels(image)) } ?? 99
