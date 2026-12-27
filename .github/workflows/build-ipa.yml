@@ -20,7 +20,8 @@ jobs:
           for T in ${{ matrix.t }}; do
             ID=$(xcrun simctl create t-$T com.apple.CoreSimulator.SimDeviceType.$T) || continue
             xcrun simctl boot $ID; xcrun simctl bootstatus $ID -b > /dev/null
-            TEST_RUNNER_DEV=$T xcodebuild test-without-building -project DualCam.xcodeproj -scheme DualCam -destination "id=$ID" -derivedDataPath build 2>&1 | grep -E "SYS|FALTOU|failed|passed|error:" | tail -40
+            for V in 1 2; do ls /tmp/shots | grep -q png && break; sleep 20
+            TEST_RUNNER_DEV=$T xcodebuild test-without-building -project DualCam.xcodeproj -scheme DualCam -destination "id=$ID" -derivedDataPath build 2>&1 | grep -E "SYS|FALTOU|failed|passed|error:|Testing|crash|Timed|encounter" | tail -40; done
             xcrun simctl shutdown $ID
           done
       - uses: actions/upload-artifact@v4
