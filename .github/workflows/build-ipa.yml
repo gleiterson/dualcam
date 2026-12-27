@@ -7,7 +7,7 @@ jobs:
   telas:
     runs-on: ${{ inputs.mac }}
     timeout-minutes: 58
-    strategy: { fail-fast: false, matrix: { t: [iPhone-SE-3rd-generation, iPhone-17-Pro] } }
+    strategy: { fail-fast: false, matrix: { t: [iPhone-SE-3rd-generation] } }
     defaults: { run: { working-directory: nativo } }
     steps:
       - uses: actions/checkout@v4
