@@ -7,7 +7,8 @@ FlowTake na loja: https://apps.apple.com/br/app/flowtake/id6845700365 (versão a
 | 1.0 | 5 | 11/12/2026 | Publicada em 11/12/2026, depois da resposta à recusa 2.1 |
 | 1.1.0 | 7 | 11/12/2026 | Revisão concluída |
 | 1.2.0 | 8 | 19/12/2026 | Publicada em 20/12/2026 |
-| 1.3.0 | 11 | 26/12/2026, 17:34 | Aguardando revisão; lançamento automático após a aprovação. Saiu do ramo `luts` |
+| 1.3.0 | 11 | 26/12/2026, 17:34 | Retirada da fila em 26/12/2026, antes da revisão, e trocada pela 1.3.1 |
+| 1.3.1 | 12 | 26/12/2026, 22:49 | Aguardando revisão; lançamento automático após a aprovação. 1.3.0 + Cor nas fotos. Ramo `luts`. Enviada sem o teste de salvar foto no aparelho |
 
 ## Como enviar
 1. Subir `MARKETING_VERSION` em `nativo/project.yml`.
