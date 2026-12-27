@@ -107,13 +107,18 @@ struct ColorView: View {
                     }
                 }
                 .frame(maxHeight: .infinity)
-                HStack(spacing: 10) {
-                    if isPhoto { Spacer() } else { PlayerBar(clock: clock).disabled(player == nil) }
-                    if minimized { compareButton.disabled(layers.isEmpty).opacity(layers.isEmpty ? 0.4 : 1) }
-                    minimizeButton
+                .overlay(alignment: .bottomTrailing) {
+                    // Sem linha do tempo, a setinha fica por cima da foto, que ganha espaço.
+                    if isPhoto { sizeButtons.padding(.trailing, 16).padding(.bottom, 4) }
                 }
-                .padding(.leading, 6)
-                .padding(.trailing, 16)
+                if !isPhoto {
+                    HStack(spacing: 10) {
+                        PlayerBar(clock: clock).disabled(player == nil)
+                        sizeButtons
+                    }
+                    .padding(.leading, 6)
+                    .padding(.trailing, 16)
+                }
                 if !minimized { controls }
             }
             .padding(.bottom, minimized ? 4 : 12)
@@ -262,6 +267,13 @@ struct ColorView: View {
             .background(Capsule().fill(comparing ? Color.dcAmber : Color.white.opacity(0.12)))
             .onLongPressGesture(minimumDuration: 60, maximumDistance: 200) {} onPressingChanged: { comparing = $0 }
             .accessibilityHint("Segure para ver o original")
+    }
+
+    private var sizeButtons: some View {
+        HStack(spacing: 10) {
+            if minimized { compareButton.disabled(layers.isEmpty).opacity(layers.isEmpty ? 0.4 : 1) }
+            minimizeButton
+        }
     }
 
     /// Setinha, como no CapCut: recolhe os controles e toca o vídeo; de novo, traz os controles de volta.
